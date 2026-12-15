@@ -1,0 +1,126 @@
+<resources>
+    <string name="app_name">AutoMate AI</string>
+    <string name="accessibility_service_description">تمكن خدمة AutoMate AI من كتابة وإرسال الردود التلقائية داخل تطبيقات المراسلة المدعومة عند تفعيلها من قبلك.</string>
+    <string name="notification_listener_label">مستمع إشعارات AutoMate AI</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_dashboard">لوحة الردود</string>
+    <string name="nav_rules">القواعد</string>
+    <string name="nav_tools_memory">الأدوات والذاكرة</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="nav_contacts">جهات الاتصال</string>
+
+    <!-- Notification Channels & Foreground -->
+    <string name="channel_service_name">حالة الرد التلقائي</string>
+    <string name="channel_service_desc">يعرض حالة عمل الرد التلقائي ووضع القيادة في الخلفية</string>
+    <string name="notif_service_title">AutoMate AI نشط</string>
+    <string name="notif_service_body_auto">الرد التلقائي قيد التشغيل ويراقب التطبيقات المحددة.</string>
+    <string name="notif_service_body_driving">وضع القيادة نشط — يتم الرد تلقائياً أثناء القيادة.</string>
+    <string name="notif_action_pause">إيقاف مؤقت</string>
+    <string name="notif_worker_title">معالجة الرد التلقائي</string>
+    <string name="notif_worker_body_queue">جارٍ إرسال الردود التلقائية المجدولة في الخلفية…</string>
+    <string name="notif_worker_body_followup">جارٍ إرسال رسالة المتابعة المجدولة…</string>
+    <string name="settings_keep_alive_title">حماية الخدمة بإشعار مستمر</string>
+    <string name="settings_keep_alive_subtitle">يُبقي خدمة الرد التلقائي وعامل الخلفية نشطين لمنع النظام من إيقافهما لتوفير البطارية.</string>
+    <string name="settings_foreground_active_badge">الخدمة الأمامية تعمل</string>
+    <string name="settings_foreground_inactive_badge">الخدمة الأمامية متوقفة</string>
+    <string name="settings_battery_title">تحسين البطارية في النظام</string>
+    <string name="settings_battery_exempt">مستثنى من قيود البطارية — الحماية القصوى مفعّلة</string>
+    <string name="settings_battery_restricted">خاضع لتحسين البطارية — افتح الإعدادات للاستثناء وضمان الاستمرارية</string>
+    <string name="settings_battery_open_btn">إعدادات البطارية</string>
+    <string name="settings_battery_exempt_badge">مستثنى</string>
+
+    <!-- Unified Test Reply Screen -->
+    <string name="test_reply_title">اختبار الرد الموحد</string>
+    <string name="test_reply_today">اليوم</string>
+    <string name="test_reply_input_hint">اكتب رسالة</string>
+    <string name="test_reply_send_desc">إرسال رسالة اختبار</string>
+    <string name="test_reply_back_desc">رجوع</string>
+    <string name="test_reply_reset_desc">إعادة تعيين المحادثة</string>
+    <string name="test_reply_mode_group">وضع المجموعة (اضغط للتبديل)</string>
+    <string name="test_reply_mode_private">وضع المحادثة الفردية (اضغط للتبديل)</string>
+
+    <!-- AI Settings: Ununderstood Messages Handling -->
+    <string name="ai_ununderstood_section_title">التعامل مع الرسائل غير المفهومة</string>
+    <string name="ai_ununderstood_suppress_title">عدم الرد عند عدم فهم الرسالة</string>
+    <string name="ai_ununderstood_suppress_subtitle">عند التفعيل، لا يرسل التطبيق أي إجابة تخمينية أو منتجات غير مرتبطة عندما تكون نية العميل مجهولة.</string>
+    <string name="ai_ununderstood_fallback_modes_title">السلوك الاحتياطي عند التعطيل</string>
+    <string name="ai_ununderstood_suppressed_active_hint">الوضع الصامت مفعّل حالياً؛ سيتم تفعيل السلوك المختار أدناه فقط عند إيقاف المفتاح الرئيسي.</string>
+    <string name="ai_ununderstood_custom_reply_label">نص الرد الاحتياطي المخصص</string>
+    <string name="ai_ununderstood_custom_reply_hint">عذراً، لم أتمكن من فهم طلبك. هل يمكنك توضيحه أكثر؟</string>
+
+    <!-- Settings: Auto-Reply Service & Driving Sensitivity -->
+    <string name="settings_title">الإعدادات العامة</string>
+    <string name="settings_section_service">خدمة الرد التلقائي (التحكم الرئيسي)</string>
+    <string name="settings_service_toggle_title">تفعيل خدمة الرد التلقائي</string>
+    <string name="settings_service_toggle_subtitle_active">الخدمة تعمل الآن ومتزامنة مع الشاشة الرئيسية وخدمة الخلفية.</string>
+    <string name="settings_service_toggle_subtitle_inactive">الخدمة متوقفة حالياً ولن ترسل ردوداً تلقائية حتى يتم تفعيلها.</string>
+    <string name="settings_service_badge_active">نشط الآن</string>
+    <string name="settings_service_badge_driving">وضع القيادة نشط</string>
+    <string name="settings_service_badge_paused">متوقف</string>
+    <string name="settings_service_sync_note">تتم المزامنة لحظياً مع مفتاح الشاشة الرئيسية وإشعار الخدمة المستمرة.</string>
+
+    <string name="settings_section_driving">وضع القيادة والحساسية</string>
+    <string name="settings_driving_manual_title">تشغيل وضع القيادة يدوياً</string>
+    <string name="settings_driving_manual_subtitle">إرسال رسالة القيادة فوراً وإيقاف الردود الاعتيادية أثناء الطريق.</string>
+    <string name="settings_driving_sensitivity_title">حساسية الكشف التلقائي للقيادة</string>
+    <string name="settings_driving_sensitivity_low">منخفضة</string>
+    <string name="settings_driving_sensitivity_medium">متوسطة</string>
+    <string name="settings_driving_sensitivity_high">عالية</string>
+
+    <!-- Message Logs Copy -->
+    <string name="logs_copy_all_desc">نسخ جميع سجلات الرسائل</string>
+    <string name="logs_copy_single_desc">نسخ سجل الرسالة</string>
+    <string name="logs_copied_single">تم نسخ سجل الرسالة</string>
+    <string name="logs_copied_all">تم نسخ %1$d من سجلات الرسائل</string>
+    <string name="home_copy_recent_logs_desc">نسخ آخر الردود التلقائية</string>
+    <string name="logs_share_all_desc">مشاركة جميع سجلات الرسائل</string>
+    <string name="logs_share_single_desc">مشاركة سجل الرسالة</string>
+    <string name="logs_share_chooser_title">مشاركة سجل الرسائل عبر</string>
+    <string name="logs_share_subject">سجل رسائل AutoMate AI</string>
+    <string name="home_share_recent_logs_desc">مشاركة آخر الردود التلقائية</string>
+    <string name="logs_share_unavailable">لا يوجد تطبيق متاح لمشاركة النص</string>
+
+    <!-- AI Reply Templates (Greeting & Closing) -->
+    <string name="ai_reply_templates_title">قوالب الترحيب والخاتمة التلقائية</string>
+    <string name="ai_reply_templates_switch_title">إدراج الترحيب والخاتمة تلقائياً في الردود</string>
+    <string name="ai_reply_templates_switch_subtitle">يُضيف رسالة ترحيب في البداية وخاتمة احترافية في النهاية تلقائياً لردود الذكاء الاصطناعي دون تكرار.</string>
+    <string name="ai_reply_templates_greeting_header">قوالب الترحيب المحفوظة</string>
+    <string name="ai_reply_templates_closing_header">قوالب الخاتمة المحفوظة</string>
+    <string name="ai_reply_templates_none">بدون قالب</string>
+    <string name="ai_reply_templates_custom_greeting_label">أضف رسالة ترحيب مخصصة</string>
+    <string name="ai_reply_templates_custom_closing_label">أضف رسالة خاتمة مخصصة</string>
+    <string name="ai_reply_templates_add_btn">إضافة وحفظ</string>
+    <string name="ai_reply_templates_delete_desc">حذف القالب</string>
+    <string name="ai_reply_templates_preview_title">معاينة شكل الرد النهائي</string>
+
+    <!-- Human Handoff Temporary Pause -->
+    <string name="ai_handoff_pause_title">تخطي الرد بانتظار الفريق البشري</string>
+    <string name="ai_handoff_pause_switch_title">إيقاف الرد التلقائي مؤقتاً بعد التحويل للفريق</string>
+    <string name="ai_handoff_pause_switch_subtitle">عند إرسال عبارة مثل «سيتحقق فريق المتجر من توفره ويرد عليك في أقرب وقت»، يتوقف البوت لهذه المحادثة مؤقتاً حتى يرد الفريق البشري أو تنتهي المدة.</string>
+    <string name="ai_handoff_pause_duration_title">مدة الانتظار القصوى قبل استئناف الرد التلقائي</string>
+    <string name="ai_handoff_pause_allow_new_product_title">السماح بالرد إذا سأل العميل عن منتج جديد مختلف</string>
+    <string name="ai_handoff_pause_allow_new_product_subtitle">يتخطى البوت الردود المتعلقة بالطلب المعلّق («تمام»، «متى»، «انتظركم»)، لكنه يرد إذا سأل العميل عن منتج آخر متوفر.</string>
+    <string name="ai_handoff_pause_active_count">المحادثات المنتظرة للرد البشري حالياً: %1$d</string>
+    <string name="ai_handoff_pause_none_active">لا توجد محادثات متوقفة بانتظار الفريق حالياً.</string>
+    <string name="ai_handoff_pause_clear_btn">استئناف الكل الآن</string>
+
+    <!-- Smart Advisor Plugin Alignment -->
+    <string name="sa_plugin_skills_title">المهارات المفعّلة في الإضافة:</string>
+    <string name="sa_account_actions_detail_title">صلاحيات إجراءات الحساب:</string>
+    <string name="sa_supported_domains_title">نطاقات الذاكرة الدائمة المدعومة:</string>
+    <string name="sa_remote_telemetry_title">آخر ملخص جودة محفوظ على ووردبريس</string>
+    <string name="sa_integration_disabled_notice">التكامل مع AutoMate AI معطّل حالياً من لوحة إعدادات إضافة Smart Advisor في ووردبريس.</string>
+
+    <!-- Per-Conversation Manual Reply Freeze & Verified Event Filter -->
+    <string name="ai_manual_freeze_title">تجميد الرد عند التدخل اليدوي وتصفية الإشعارات</string>
+    <string name="ai_manual_freeze_switch_title">تجميد المحادثة مؤقتاً بعد الرد اليدوي</string>
+    <string name="ai_manual_freeze_switch_subtitle">عند ردّك يدوياً من الهاتف على أي محادثة، يتجمد الرد الآلي لتلك المحادثة فقط (حسب التطبيق والمصدر والمعرّف) وتُلغى ردودها المعلّقة دون التأثر بصدى البوت.</string>
+    <string name="ai_manual_freeze_duration_title">مدة التجميد بعد الرد اليدوي (دقائق)</string>
+    <string name="ai_manual_freeze_active_count">المحادثات المجمّدة يدوياً حالياً: %1$d</string>
+    <string name="ai_manual_freeze_none_active">لا توجد محادثات مجمّدة بعد رد يدوي حالياً.</string>
+    <string name="ai_manual_freeze_clear_btn">فك التجميد عن الكل</string>
+    <string name="ai_event_filter_status_title">فلتر التعليقات والحالات الموثّق مفعّل</string>
+    <string name="ai_event_filter_status_subtitle">يتجاهل إشعارات التعليقات والحالات المؤكدة فقط عبر بيانات القناة والحدث، دون حجب الرسائل الخاصة أو الاعتماد على وجود زر الرد وحده.</string>
+</resources>

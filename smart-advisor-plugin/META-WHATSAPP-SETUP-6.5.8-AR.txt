@@ -1,0 +1,25 @@
+Smart Advisor 6.5.8 – جسر WhatsApp Cloud API المباشر (مرحلة الاختبار)
+
+مسار Webhook:
+https://YOUR-DOMAIN/wp-json/smart-advisor/v1/meta-whatsapp/webhook
+
+الإعداد الآمن:
+أضف الثوابت التالية في wp-config.php قبل السطر الذي يقول: /* That's all, stop editing! */
+ولا تضع قيم الأسرار في لوحة WordPress أو JavaScript أو تطبيق Android أو محادثات الدعم:
+
+define( 'SA_META_WA_VERIFY_TOKEN', 'ضع_رمز_تحقق_طويلاً_من_اختيارك' );
+define( 'SA_META_WA_APP_SECRET', 'ضع_App_Secret_من_لوحة_Meta' );
+define( 'SA_META_WA_ACCESS_TOKEN', 'ضع_رمز_وصول_صالحاً_من_Meta' );
+define( 'SA_META_WA_PHONE_NUMBER_ID', 'ضع_Phone_Number_ID' );
+define( 'SA_META_WA_GRAPH_VERSION', 'v23.0' );
+
+ملاحظات المرحلة:
+- GET يتحقق من hub.mode وhub.verify_token ويعيد hub.challenge.
+- POST يتحقق من X-Hub-Signature-256 باستخدام App Secret.
+- تُمرر الرسائل النصية والردود التفاعلية إلى محرك SA_WhatsApp_Reply الحالي، مع provider=whatsapp_cloud وmessage_id الأصلي للاستفادة من Inbox idempotency.
+- تُرسل الردود النصية عبر Graph API.
+- تُهمل إشعارات الحالات وأحداث المزامنة غير الموجودة في messages[]؛ ولا تُعالج smb_message_echoes كرسائل واردة.
+- المرفقات دون caption، وتنزيل الوسائط وتحليل الصور، والقوالب، وإرسال الصور/المنتجات، وإدارة حالة التسليم ليست ضمن هذه المرحلة.
+- هذه المرحلة لا تنفذ Embedded Signup ولا تربط رقم المتجر تلقائياً.
+- اختبر أولاً برقم Meta التجريبي وبـ Access Token وPhone Number ID الخاصين به. لا تضغط Add/Verify Phone Number للرقم الحقيقي ضمن Quickstart العادي.
+- راجع إصدار Graph API المدعوم في تطبيق Meta لديك قبل تعديل SA_META_WA_GRAPH_VERSION.

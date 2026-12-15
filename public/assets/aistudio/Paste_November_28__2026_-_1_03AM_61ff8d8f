@@ -1,0 +1,810 @@
+gradle
+إجراءات
+التنقل في المستودع
+الكود
+مشاكل
+41
+ ( 41 )
+طلبات السحب
+11
+ ( 11 )
+إجراءات/ docs
+/setup-gradle.md
+bigdazكلودdependabot[bot]bot-githubaction
+الشهر
+1058 سطرًا (771 موقعًا) · 59 كيلوبايت
+
+معاينة
+
+الكود
+
+اللوم
+قم بتهيئة Gradle لسير عمل GitHub Actions
+يمكن استخدام إجراء GitHub هذا لتكوين Gradle لتحقيق التنفيذ الأمثل على أي نظام أساسي تدعمه إجراءات GitHub.
+
+ملاحظة
+
+⚡️ خيارات موفري التخزين المؤقت في الإصدار 6
+لضمان أسرع تجربة بناء ممكنة، يتضمن هذا الإجراء ميزة التخزين المؤقت المحسّن عبر gradle-actions-cachingموفر مُحسّن مدعوم بتقنية خاصة. هذه الميزة مجانية لجميع المستودعات العامة ، وهي متاحة حاليًا كمعاينة مجانية للمستودعات الخاصة.
+
+هل تفضل مسارًا مفتوح المصدر بالكامل (MIT)؟ نوفر أيضًا موفر تخزين مؤقت أساسي كطبقة تغليف بسيطة actions/cache. هذا الموفر مجاني لجميع المستودعات (العامة والخاصة) ويمكن تفعيله في أي وقت عن طريق ضبط الإعدادات cache-provider: basic.
+
+للحصول على تفاصيل كاملة عن المكونات ومستويات الاستخدام والتزامنا بخصوصية البيانات بموجب اتفاقية الملاذ الآمن ، راجع دليل التوزيع والترخيص الخاص بنا .
+
+لماذا نستخدم هذا setup-gradleالإجراء؟
+من الممكن استدعاء Gradle مباشرة في سير العمل الخاص بك، actions/setup-java@v5ويوفر هذا الإجراء طريقة بسيطة لتخزين تبعيات Gradle مؤقتًا.
+
+ومع ذلك، setup-gradleيوفر هذا الإجراء العديد من المزايا مقارنة بهذا النهج:
+
+يمكنك بسهولة ضبط سير عملك لاستخدام إصدار محدد من Gradle باستخدام gradle-versionالمعامل. يتم تنزيل توزيعات Gradle وتخزينها مؤقتًا تلقائيًا.
+يتم التحقق من صحة ملفات Gradle Wrapper تلقائيًا باستخدام مجموعات التحقق المعروفة
+يتميز التخزين المؤقت لملف Gradle User Home بين عمليات الاستدعاء بالتطور والكفاءة العالية، مقارنةً بمعظم setup-javaالتكوينات المخصصة التي تستخدم actions/cache. المزيد من التفاصيل أدناه .
+تتيح لك التقارير المفصلة عن استخدام ذاكرة التخزين المؤقت وخيارات تكوين ذاكرة التخزين المؤقت تحسين استخدام ذاكرة التخزين المؤقت لإجراءات GitHub .
+قم بإنشاء وإرسال مخطط تبعية GitHub لمشروعك، مما يتيح تنبيهات الأمان الخاصة بـ Dependabot.
+التقاط تلقائي لروابط Build Scan® من عملية البناء، مما يسهل تحديد موقعها في عمليات سير العمل.
+صُمم هذا setup-gradleالإجراء لتوفير هذه المزايا بأقل قدر من الإعدادات. تعمل هذه الميزات عند تنفيذ Gradle عبر هذه setup-gradleالخطوات، وكذلك مع أي تنفيذ لـ Gradle في الخطوات اللاحقة.
+
+الاستخدام العام
+يعمل هذا setup-gradleالإجراء عن طريق تهيئة متغيرات البيئة وإضافة مجموعة من نصوص تهيئة Gradle إلى مجلد مستخدم Gradle الرئيسي. تُطبّق هذه النصوص على جميع عمليات تنفيذ Gradle على الخادم، بغض النظر عن طريقة استدعاء Gradle. هذا يعني أنه إذا كان لديك سير عمل حالي يُنفّذ Gradle بخطوة run، فيمكنك إضافة خطوة "إعداد Gradle" أولية للاستفادة من التخزين المؤقت، والتقاط عمليات المسح، وغيرها من ميزات هذا الإجراء.
+
+الطريقة المُوصى بها لتنفيذ أي عملية بناء باستخدام Gradle هي الاستعانة بـ Gradle Wrapper ، وتفترض الأمثلة التالية أن Gradle Wrapper قد تم تهيئته للمشروع. راجع هذا المثال إذا كان مشروعك لا يستخدم Gradle Wrapper.
+
+name: Run Gradle on every push
+
+on:
+  push:
+
+jobs:
+  gradle:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Execute Gradle build
+      run: ./gradlew build
+قم بالبناء باستخدام إصدار محدد من Gradle
+يمكن لهذا setup-gradleالإجراء تنزيل وتثبيت إصدار محدد من Gradle، وإضافة هذا الإصدار المُثبّت إلى متغير PATH. تُخزّن إصدارات Gradle التي تم تنزيلها في ذاكرة التخزين المؤقت لـ GitHub Actions، لتجنب الحاجة إلى تنزيلها مرة أخرى لاحقًا.
+
+ - name: Setup Gradle 8.10
+   uses: gradle/actions/setup-gradle@v6
+   with:
+     gradle-version: '8.10' # Quotes required to prevent YAML converting to number
+  - name: Build with Gradle 8.10
+    run: gradle build
+gradle-versionيمكن ضبط المعلمة على أي إصدار صالح من Gradle .
+
+بالإضافة إلى ذلك، يمكنك استخدام الأسماء المستعارة التالية:
+
+اسم مستعار	يختار
+wrapper	إصدار غلاف Gradle (الافتراضي، مفيد لعمليات البناء المصفوفية)
+current	الإصدار المستقر الحالي
+release-candidate	الإصدار التجريبي الحالي إن وجد، وإلا يتم الرجوع إلى الإصدار الافتراضي.current
+nightly	آخر تحديث ليلي ، يفشل في حال عدم وجود أي تحديث.
+release-nightly	يتم إصدار أحدث نسخة ليلية ، وتفشل في حال عدم وجود أي منها.
+قد يكون هذا مفيدًا للتحقق تلقائيًا من أن عملية البناء الخاصة بك تعمل مع أحدث إصدار تجريبي من Gradle:
+
+يتوفر إصدار Gradle الفعلي المستخدم كمخرج إجراء: gradle-version.
+
+name: Test latest Gradle RC
+on:
+  schedule:
+    - cron: 0 0 * * * # daily
+jobs:
+  gradle-rc:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - uses: gradle/actions/setup-gradle@v6
+      id: setup-gradle
+      with:
+        gradle-version: release-candidate
+    - run: gradle build --dry-run # just test build configuration
+    - run: echo "The release-candidate version was ${{ steps.setup-gradle.outputs.gradle-version }}"
+تخزين حالة البناء مؤقتًا بين المهام
+سيستخدم هذا setup-gradleالإجراء ذاكرة التخزين المؤقت لـ GitHub Actions لحفظ واستعادة الحالة القابلة لإعادة الاستخدام، مما قد يُسرّع عمليات البناء اللاحقة. ويشمل ذلك معظم المحتوى الذي يتم تنزيله من الإنترنت كجزء من عملية البناء، بالإضافة إلى المحتوى الذي يتطلب تكلفة إنشاء عالية مثل نصوص البناء المُجمّعة، وملفات Jar المُحوّلة، وما إلى ذلك.
+
+تتضمن الحالة المخزنة مؤقتًا ما يلي:
+
+أي توزيعات يتم تنزيلها لتلبية أحد gradle-versionالمعايير.
+مجموعة فرعية من دليل المستخدم الرئيسي لـ Gradle، بما في ذلك التبعيات التي تم تنزيلها، وتوزيعات التغليف، وذاكرة التخزين المؤقت للبناء المحلي.
+سيتم استعادة الحالة من ذاكرة التخزين المؤقت خلال setup-gradleالخطوة الأولى لأي مهمة سير عمل، وسيتم كتابة إدخالات ذاكرة التخزين المؤقت مرة أخرى إلى ذاكرة التخزين المؤقت في نهاية المهمة بعد اكتمال جميع عمليات تنفيذ Gradle.
+
+اختيار موفر ذاكرة التخزين المؤقت
+يُقدّم هذا setup-gradleالإجراء مُزوّدَي تخزين مؤقت، يتم تقديمهما بموجب شروط ترخيص مختلفة وبميزات مُختلفة. راجع ملف DISTRIBUTION.md لمزيد من التفاصيل.
+
+يمكنك اختيار مزود الخدمة الذي ترغب في استخدامه عبر cache-providerالمدخلات التالية:
+
+enhanced(الوضع الافتراضي): يستخدم المكتبة التجارية كاملة الميزات gradle-actions-caching. يوفر ميزات متقدمة مثل إدخالات ذاكرة التخزين المؤقت الدقيقة، وتنظيف ذاكرة التخزين المؤقت الذكي، وإزالة البيانات المكررة. راجع قسم "التخزين المؤقت المحسّن" لمزيد من التفاصيل.
+basicتطبيق تخزين مؤقت مفتوح المصدر بالكامل (مرخص بموجب ترخيص MIT) مبني على ذاكرة التخزين المؤقت القياسية لـ GitHub Actions @actions/cache. يستخدم نفس استراتيجية التخزين المؤقت المستخدمة actions/setup-javaفي [اسم التطبيق ] cache: gradle. راجع قسم "التخزين المؤقت الأساسي" لمزيد من التفاصيل.
+externalيؤدي هذا الإجراء إلى تعطيل التخزين المؤقت لملف Gradle User Home، وذلك لاستخدامه عندما تقوم آلية أخرى بحفظ واستعادة ملف Gradle User Home. راجع قسم " استخدام موفر تخزين مؤقت خارجي" لمزيد من التفاصيل.
+    # Use the open-source basic cache provider
+    - uses: gradle/actions/setup-gradle@v6
+      id: setup-gradle
+      with:
+        cache-provider: basic
+تكوين ذاكرة التخزين المؤقت الشائعة
+تنطبق الخيارات التالية على كل من مزودي الخدمة enhancedومزودي basicالتخزين المؤقت.
+
+تعطيل التخزين المؤقت
+يتم تفعيل التخزين المؤقت افتراضيًا. يمكنك تعطيل التخزين المؤقت لهذا الإجراء كما يلي:
+
+cache-disabled: true
+استخدام ذاكرة التخزين المؤقت للقراءة فقط
+بشكل افتراضي، setup-gradleلن يكتب الإجراء إلى ذاكرة التخزين المؤقت إلا من المهام الموجودة على الفرع الافتراضي ( main/ master). أما المهام الموجودة على الفروع الأخرى فستقرأ الإدخالات من ذاكرة التخزين المؤقت، لكنها لن تكتب الإدخالات المُحدَّثة.
+
+تم تصميم هذا الإعداد بما يتناسب مع القيود التي يفرضها GitHub على الوصول إلى ذاكرة التخزين المؤقت، ومن المفترض أن يعمل بكفاءة في معظم الحالات. راجع قسم "تحسين فعالية ذاكرة التخزين المؤقت" لمزيد من التفاصيل.
+
+في بعض الظروف، يكون من المنطقي تغيير هذا الإعداد الافتراضي وتكوين مهمة سير العمل لقراءة إدخالات ذاكرة التخزين المؤقت الموجودة ولكن ليس لكتابة التغييرات مرة أخرى.
+
+يمكنك ضبط التخزين المؤقت للقراءة فقط على setup-gradleالنحو التالي:
+
+cache-read-only: true
+يمكنك أيضًا ضبط التخزين المؤقت للقراءة فقط لفروع معينة:
+
+# Only write to the cache for builds on the 'main' and 'release' branches. (Default is 'main' only.)
+# Builds on other branches will only read existing entries from the cache.
+cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/release' }}
+عدم التوافق مع آليات التخزين المؤقت الأخرى
+عند استخدامنا، setup-gradleنوصي بتجنب استخدام آليات أخرى لحفظ واستعادة مجلد المستخدم الرئيسي في Gradle.
+
+على وجه التحديد:
+
+تجنب استخدام actions/cacheالتكوين لتخزين الصفحة الرئيسية لمستخدم Gradle مؤقتًا، كما هو موضح في هذا المثال .
+تجنب استخدام الخيار actions/setup-javaالمذكور هنا .cache: gradle
+قد يؤدي استخدام أي من هاتين الآليتين إلى تعطيل التخزين المؤقت الذي توفره هذه العملية. إذا اخترت استخدام آلية مختلفة لحفظ واستعادة مجلد مستخدم Gradle الرئيسي، فيجب عليك تعطيل التخزين المؤقت الذي توفره هذه العملية، كما هو موضح أعلاه، أو استخدامcache-provider: external آلية أخرى إذا كانت تلك الآلية عبارة عن ذاكرة تخزين مؤقت مخصصة لمجلد مستخدم Gradle الرئيسي.
+
+استخدام موفر ذاكرة تخزين مؤقت خارجي
+إذا تم حفظ واستعادة مجلد المستخدم الرئيسي لـ Gradle بالفعل بواسطة آلية أخرى - على سبيل المثال ذاكرة التخزين المؤقت لـ Devlocity Artifact - فقم بتعيينه cache-provider: externalبدلاً من ذلك cache-disabled: true.
+
+يمنع كلا الإعدادين setup-gradleاستعادة أو حفظ مجلد المستخدم الرئيسي في Gradle، لكنهما cache-provider: externalيعكسان السبب الحقيقي: التخزين المؤقت لا يزال قائمًا، وإن لم يكن من خلال هذا الإجراء. كما يُحدِّثان ملخص المهمة ليشير إلى أن التخزين المؤقت قد تم التعامل معه خارجيًا، بدلًا من الإشارة إلى أنه مُعطَّل.
+
+cache-provider: external
+التخزين المؤقت المحسّن
+يُعدّ التخزين المؤقت المُحسّن هو موفر التخزين المؤقت الافتراضي. وهو يستخدم gradle-actions-cachingمكتبة خاصة لتوفير ميزات تخزين مؤقت متقدمة، تشمل إدخالات تخزين مؤقت دقيقة، وتنظيفًا ذكيًا للتخزين المؤقت، وإزالة المحتوى المُخزّن المُكرّر. هذا يُقلّل من متطلبات مساحة التخزين المؤقت ويُحسّن أوقات الاستعادة مقارنةً بالتخزين المؤقت الأساسي.
+
+كيف تعمل خاصية التخزين المؤقت المحسّن
+خصائص ذاكرة التخزين المؤقت لإجراءات GitHub
+يحتوي مخزن GitHub Actions المؤقت على بعض الخصائص التي تُسبب مشاكل في التخزين المؤقت الفعال لصفحة المستخدم الرئيسية في Gradle.
+
+المدخلات غير القابلة للتغيير: بمجرد كتابة مدخل ذاكرة التخزين المؤقت لمفتاح ما، لا يمكن استبداله أو تغييره.
+نطاق الفرع: لا تظهر إدخالات ذاكرة التخزين المؤقت المكتوبة لفرع Git من الإجراءات التي تُنفذ على فروع أو علامات مختلفة. أما الإدخالات المكتوبة للفرع الافتراضي فهي مرئية للجميع. https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#restrictions-for-accessing-a-cache
+استعادة المفاتيح: في حال عدم العثور على تطابق تام، يمكن توفير مجموعة من المفاتيح الجزئية التي تتطابق مع بادئة مفتاح التخزين المؤقت. https://docs.github.com/en/actions/using-workflows/caching-dependencies-to-speed-up-workflows#matching-a-cache-key
+وقد أثرت كل من هذه الخصائص على تصميم وتنفيذ التخزين المؤقت المحسن، كما هو موضح أدناه.
+
+ما هو المحتوى المخزن مؤقتًا؟
+باستخدام التجارب والملاحظات، سعينا إلى تحديد محتوى مجلد المستخدم الرئيسي في Gradle الذي يستحق الحفظ والاستعادة بين عمليات البناء. أخذنا في الاعتبار حجم المحتوى وتأثيره على أوقات البناء. بالإضافة إلى العناصر الواضحة مثل التبعيات التي تم تنزيلها، لاحظنا أن نصوص البناء المُجمّعة، وملفات JAR المُحوّلة، وغيرها من المحتويات، قد يكون لها تأثير كبير أيضًا.
+
+في النهاية، اخترنا حفظ واستعادة أكبر قدر ممكن من المحتوى، بما في ذلك:
+
+caches/<version>/generated-gradle-jars: These files are generated on the first use of a particular Gradle version, and are expensive to recreate
+caches/<version>/kotlin-dsl and caches/<version>/scripts: These are the compiled build scripts. The Kotlin ones in particular can benefit from caching.
+caches/modules-2: The downloaded dependencies
+caches/transforms-3: The results of artifact transforms
+caches/jars-9: Jar files that have been processed/instrumented by Gradle
+caches/build-cache-1: The local build cache
+In certain cases, a particular section of Gradle User Home will be too large to make caching effective. In these cases, particular subdirectories can be excluded from caching. See Include/exclude content from Gradle User Home.
+
+Cache keys
+The actual content of the Gradle User Home after a build is the result of many factors, including:
+
+Core Gradle build files (settings.gradle[.kts], build.gradle[.kts], gradle.properties)
+Associated Gradle configuration files (gradle-wrapper.properties, dependencies.toml, etc)
+The entire content of buildSrc or any included builds that provide plugins.
+The entire content of the repository, in the case of the local build cache.
+The actual build command that was invoked, including system properties and environment variables.
+For this reason, it's very difficult to create a cache key that will deterministically map to a saved Gradle User Home state. So instead of trying to reliably hash all of these inputs to generate a cache key, the Gradle User Home cache key is based on the currently executing Job and the current commit hash for the repository.
+
+The Gradle User Home cache key is composed of:
+
+The current operating system (RUNNER_OS)
+The Job id
+A hash of the Job matrix parameters and the workflow name
+The git SHA for the latest commit
+Specifically, the cache key is: ${cache-protocol}-gradle|${runner-os}|${job-id}[${hash-of-job-matrix-and-workflow-name}]-${git-sha}
+
+As such, the cache key is likely to change on each subsequent run of GitHub actions. This allows the most recent state to always be available in the GitHub actions cache.
+
+Finding a matching cache entry
+In most cases, no exact match will exist for the cache key. Instead, the Gradle User Home will be restored for the closest matching cache entry, using a set of "restore keys". The entries will be matched with the following precedence:
+
+An exact match on OS, job id, workflow name, matrix, and Git SHA
+The most recent entry saved for the same OS, job id, workflow name, and matrix values
+The most recent entry saved for the same OS and job id
+The most recent entry saved for the same OS
+Due to branch scoping of cache entries, the above match will be first performed for entries from the same branch, and then for the default ('main') branch.
+
+After the Job is complete, the current Gradle User Home state will be collected and written as a new cache entry with the complete cache key. Old entries will be expunged from the GitHub Actions cache on a least recently used basis.
+
+Note that while effective, this mechanism is not inherently efficient. It requires the entire Gradle User Home directory to be stored separately for each branch, for every OS+Job+Matrix combination. In addition, it writes a new cache entry on every GitHub Actions run.
+
+This inefficiency is effectively mitigated by Deduplication of cache entries and can be further optimized for a workflow using the techniques described in Optimizing cache effectiveness.
+
+Deduplication of cache entries
+To reduce duplication between cache entries, certain artifacts in Gradle User Home are extracted and cached independently based on their identity. This allows each Gradle User Home cache entry to be relatively small, sharing common elements between them without duplication.
+
+Artifacts that are cached independently include:
+
+Downloaded dependencies
+Downloaded wrapper distributions
+Generated Gradle API jars
+Downloaded Java Toolchains
+For example, this means that all jobs executing a particular version of the Gradle wrapper will share a single common entry for this wrapper distribution and one for each of the generated Gradle API jars.
+
+Stopping the Gradle daemon
+By default, the action will stop all running Gradle daemons in the post-action step, before saving the Gradle User Home state. This allows for any Gradle User Home cleanup to occur, and avoid file-locking issues on Windows.
+
+If caching is disabled or the cache is in read-only mode, the daemon will not be stopped and will continue running after the job is completed.
+
+Enhanced Caching configuration options
+The following configuration options only apply when using the enhanced cache provider.
+
+Using the cache write-only
+In certain circumstances it may be desirable to start with a clean Gradle User Home state, but to save the state at the end of a workflow Job:
+
+cache-write-only: true
+Overwriting an existing Gradle User Home
+When the action detects that the Gradle User Home caches directory already exists ($GRADLE_USER_HOME/caches), then by default it will not overwrite the existing content of this directory. This can occur when a prior action initializes this directory, or when using a self-hosted runner that retains this directory between uses.
+
+In this case, the Job Summary will display a message like:
+
+Caching for Gradle actions was disabled due to pre-existing Gradle User Home
+
+If you want to override the default and have the caches of the setup-gradle action overwrite existing content in the Gradle User Home, you can set the cache-overwrite-existing parameter to true:
+
+cache-overwrite-existing: true
+Configuring cache cleanup
+The Gradle User Home directory tends to grow over time. When you switch to a new Gradle wrapper version or upgrade a dependency version the old files are not automatically and immediately removed. While this can make sense in a local environment, in a GitHub Actions environment it can lead to ever-larger Gradle User Home cache entries being saved and restored.
+
+To avoid this situation, the setup-gradle and dependency-submission actions will perform "cache-cleanup", purging any unused files from the Gradle User Home before saving it to the GitHub Actions cache. Cache cleanup will attempt to remove any files that are initially restored to the Gradle User Home directory but that are not used by Gradle during the GitHub Actions Workflow.
+
+If a Gradle build fails when running the Job, then it is possible that some required files and dependencies will not be touched during the Job. To prevent these files from being purged, the default behavior is for cache cleanup to run only when all Gradle builds in the Job are successful.
+
+Gradle Home cache cleanup is enabled by default, and can be controlled by the cache-cleanup parameter as follows:
+
+cache-cleanup: always: Always run cache cleanup, even when a Gradle build fails in the Job.
+cache-cleanup: on-success (default): Run cache cleanup when the Job contains no failing Gradle builds.
+cache-cleanup: never: Disable cache cleanup for the Job.
+Cache cleanup will never run when the cache is configured as read-only or disabled.
+
+Cache encryption key
+The cache-encryption-key parameter allows you to provide a base64-encoded AES key to encrypt configuration-cache data stored in the GitHub Actions cache. This is useful when your configuration-cache entries contain sensitive information.
+
+cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+A suitable key can be generated with:
+
+openssl rand -base64 16
+The key is exported as the GRADLE_ENCRYPTION_KEY environment variable for use by subsequent steps.
+
+Include/exclude content from Gradle User Home
+As well as any wrapper distributions, the action will attempt to save and restore the caches and notifications directories from Gradle User Home.
+
+Each build is different, and some builds produce more Gradle User Home content than others. Cache debugging can provide insight into which cache entries are the largest, and the contents to be cached can be fine-tuned by including and excluding certain paths within the Gradle User Home.
+
+# Cache downloaded JDKs in addition to the default directories.
+gradle-home-cache-includes: |
+    caches
+    notifications
+    jdks
+# Exclude the local build-cache and keyrings from the directories cached.
+gradle-home-cache-excludes: |
+    caches/build-cache-1
+    caches/keyrings
+You can specify any number of fixed paths or patterns to include or exclude. File pattern support is documented at https://docs.github.com/en/actions/learn-github-actions/workflow-syntax-for-github-actions#patterns-to-match-file-paths.
+
+Strict cache matching
+By default, the Enhanced Caching provider will attempt to restore the Gradle User Home from cache entries written by other Jobs in the same workflow (using restore keys). Setting gradle-home-cache-strict-match to true disables this behavior, so that cache entries are only restored from the same Job.
+
+gradle-home-cache-strict-match: true
+Note
+
+This is an experimental feature that may be useful if you find that cache entries from other Jobs are causing issues.
+
+Optimizing cache effectiveness
+Cache storage space for GitHub actions is limited, and writing new cache entries can trigger the deletion of existing entries. Eviction of shared cache entries can reduce cache effectiveness, slowing down your setup-gradle steps.
+
+There are a several actions you can take if your cache use is less effective due to entry eviction.
+
+At the end of a Job, The setup-gradle action will write a summary of the Gradle builds executed, together with a detailed report of the cache entries that were read and written during the Job. This report can provide valuable insights that may help to determine the right way to optimize the cache usage for your workflow.
+
+Select which jobs should write to the cache
+Consider a workflow that first runs a Job "compile-and-unit-test" to compile the code and run some basic unit tests, which is followed by a matrix of parallel "integration-test" jobs that each run a set of integration tests for the repository. Each "integration test" Job requires all of the dependencies required by "compile-and-unit-test", and possibly one or 2 additional dependencies.
+
+By default, a new cache entry will be written on completion of each integration test job. If no additional dependencies were downloaded then this cache entry will share the "dependencies" entry with the "compile-and-unit-test" job, but if a single dependency was downloaded then an entirely new "dependencies" entry would be written. (The setup-gradle action does not yet support a layered cache that could do this more efficiently). If each of these "integration-test" entries with their different "dependencies" entries is too large, then it could result in other important entries being evicted from the GitHub Actions cache.
+
+Some techniques can be used to avoid/mitigate this issue:
+
+Configure the "integration-test" jobs with cache-read-only: true, meaning that the Job will use the entry written by the "compile-and-unit-test" job. This will avoid the overhead of cache entries for each of these jobs, at the expense of re-downloading any additional dependencies required by "integration-test".
+Add a step to the "compile-and-unit-test" job which downloads all dependencies required by the integration-test jobs but does not execute the tests. This will allow the "dependencies" entry for "compile-and-unit-test" to be shared among all cache entries for "integration-test". The resulting "integration-test" entries should be much smaller, reducing the potential for eviction.
+Combine the above 2 techniques, so that no cache entry is written by "integration-test" jobs, but all required dependencies are already present from the restored "compile-and-unit-test" entry.
+Select which branches should write to the cache
+GitHub cache entries are not shared between builds on different branches or tags. Workflow runs can only restore caches created in either the same branch or the default branch (usually main). This means that each branch will have its own Gradle User Home cache scope, and will not benefit from cache entries written for other (non-default) branches.
+
+By default, The setup-gradle action will only write to the cache for builds run on the default (master/main) branch. Jobs running on other branches will only read from the cache. In most cases, this is the desired behavior. This is because Jobs running on other branches will benefit from the cached Gradle User Home from main, without writing private cache entries which could lead to evicting these shared entries.
+
+If you have other long-lived development branches that would benefit from writing to the cache, you can configure this by disabling the cache-read-only action parameter for these branches. See Using the cache read-only for more details.
+
+Note there are some cases where writing cache entries is typically unhelpful (these are disabled by default):
+
+For pull_request triggered runs, the cache scope is limited to the merge ref (refs/pull/.../merge) and can only be restored by re-runs of the same pull request.
+For merge_group triggered runs, the cache scope is limited to a temporary branch with a special prefix created to validate pull request changes, and won't be available on subsequent Merge Queue executions.
+Disable local build-cache when remote build-cache is available
+If you have a remote build-cache available for your build, then it is recommended to do the following:
+
+Enable remote build-cache push for your GitHub Actions builds
+Disable local build-cache for your GitHub Actions build
+As well as reducing the content that needs to be saved to the GitHub Actions cache, this setup will ensure that your CI builds populate the remote cache and keep the cache entries fresh by reading these entries. Local builds can then benefit from the remote cache.
+
+Basic Caching
+Basic Caching is an open-source (MIT) alternative that uses @actions/cache to provide straightforward, path-based caching of Gradle dependencies. It uses the same caching strategy as actions/setup-java with cache: gradle.
+
+To enable Basic Caching:
+
+- uses: gradle/actions/setup-gradle@v6
+  with:
+    cache-provider: basic
+What Basic Caching stores
+The basic provider saves and restores two directories from the Gradle User Home:
+
+~/.gradle/caches — downloaded dependencies, compiled build scripts, transforms, and the local build cache
+~/.gradle/wrapper — wrapper distributions
+Cache key strategy
+The cache key is computed from the contents of your Gradle build files, using the format:
+
+setup-java-{RUNNER_OS}-{arch}-gradle-{hash}
+
+The hash is derived from the following file patterns:
+
+**/*.gradle*
+**/gradle-wrapper.properties
+buildSrc/**/Versions.kt
+buildSrc/**/Dependencies.kt
+gradle/*.versions.toml
+**/versions.properties
+Unlike the Enhanced Caching provider, Basic Caching does not use restore keys. If no exact cache key match is found, the cache starts empty. This means that when you update a dependency or change a build file, the next build will re-download all dependencies and write a fresh cache entry.
+
+Limitations
+The basic provider does not support the following Enhanced Caching features:
+
+Cache cleanup (cache-cleanup): Stale entries are not automatically removed.
+Deduplication: The entire caches and wrapper directories are stored as a single cache entry, without deduplication of individual artifacts.
+Include/exclude paths (gradle-home-cache-includes / gradle-home-cache-excludes): The cached paths are fixed.
+Write-only mode (cache-write-only): Not available with basic caching.
+Overwrite existing (cache-overwrite-existing): Not available with basic caching.
+Strict cache matching (gradle-home-cache-strict-match): Not applicable since restore keys are not used.
+If you need these features, switch to the default Enhanced Caching provider.
+
+Debugging and Troubleshooting
+To debug a failed job, it can be useful to run with debug logging enabled. You can enable debug logging either by:
+
+Adding an ACTIONS_STEP_DEBUG variable to your repository configuration (see here).
+By re-running a Job and checking the "Enable debug logging" box (see here).
+Increased logging from Gradle builds
+When debug logging is enabled, this action will cause all builds to run with the --info and --stacktrace options. This is done by inserting the relevant Gradle properties at the top of the ${GRADLE_USER_HOME}/gradle.properties file.
+
+If the additional Gradle logging produced is problematic, you may opt out of this behavior by setting these properties manually in your project gradle.properties file:
+
+# default lifecycle
+org.gradle.logging.level=lifecycle
+org.gradle.logging.stacktrace=internal
+Cache debugging and analysis
+A report of all cache entries restored and saved is printed to the Job Summary when saving the cache entries. This report can provide valuable insight into how much cache space is being used.
+
+When debug logging is enabled, more detailed logging of cache operations is included in the GitHub actions log. This includes a breakdown of the contents of the Gradle User Home directory, which may assist in cache optimization.
+
+Build reporting
+The setup-gradle action collects information about any Gradle executions that occur in a workflow, including the root project, requested tasks, build outcome, and any Build Scan link generated. Details of cache entries read and written are also collected. These details are compiled into a Job Summary, which is visible in the GitHub Actions UI.
+
+Generation of a Job Summary is enabled by default for all Jobs using The setup-gradle action. This feature can be configured so that a Job Summary is never generated, or so that a Job Summary is only generated on build failure:
+
+add-job-summary: 'on-failure' # Valid values are 'always' (default), 'never', and 'on-failure'
+Gradle version support status
+The Job Summary reports the support status of each Gradle version used in the workflow, and the action adds a Job annotation for any version that is no longer current. The latest Gradle release is determined from release data bundled with the action, so no network access is required.
+
+A version is reported when it is:
+
+End-of-life — two or more major versions behind the latest release. Each such version is marked with ⚠️ in the build results table, a single expandable section below the table explains that the affected release lines receive no further fixes (security fixes included), and a warning annotation is added to the Job for each version. If you cannot upgrade, the Gradle Security Subscription offers continued support for older versions.
+Out of date — one major version behind the latest release, or more than two minor versions behind on the current major. The version is marked with ℹ️ in the build results table and a notice annotation is added to the Job. Note that a version one major behind is still in "maintenance only" support and receives critical bug fixes and security fixes; an older minor of the current major has simply been superseded. See Gradle release lifecycle for details.
+Patch releases are not reported: only the major and minor version are considered. Release candidates, milestones and snapshots are never reported, so testing against a pre-release build will not produce annotations.
+
+Note that these annotations are always emitted, independent of the add-job-summary setting. Setting add-job-summary: 'never' suppresses the Job Summary itself, but the warning and notice annotations remain.
+
+Excluding specific Gradle builds from Job Summary
+The Job Summary works by installing an init-script in Gradle User Home which will record details of any Gradle execution during the workflow. This means that any Gradle excecution sharing the same Gradle User Home will show up in the Job Summary, which may include Gradle executions run as part of integration testing.
+
+To avoid having these test builds show up in the Job Summary, add the GRADLE_ACTIONS_SKIP_BUILD_RESULT_CAPTURE=true environment variable to the process that executes Gradle. This will stop the init-script from collecting any build results.
+
+Adding Job Summary as a Pull Request comment
+It is sometimes more convenient to view the results of a GitHub Actions Job directly from the Pull Request that triggered the Job. For this purpose, you can configure the action so that Job Summary data is added as a Pull Request comment.
+
+name: CI
+on:
+  pull_request:
+
+permissions:
+  pull-requests: write
+
+jobs:
+  run-gradle-build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        add-job-summary-as-pr-comment: 'on-failure' # Valid values are 'never' (default), 'always', and 'on-failure'
+
+    - run: ./gradlew build --scan
+When a comment is added, any earlier Job Summary comments posted by the same job on that Pull Request are automatically minimized, so only the most recent result remains expanded. This also applies when add-job-summary-as-pr-comment: 'on-failure' is used: once a later run of the job succeeds, the previous failure comment is collapsed.
+
+Note that to add a Pull Request comment, the workflow must be configured with the pull-requests: write permission.
+
+Build Scan® link as Step output
+As well as reporting all Build Scan links in the Job Summary, The setup-gradle action makes this link available as an output of any Step that executes Gradle.
+
+The output name is build-scan-url. You can then use the build scan link in subsequent actions of your workflow.
+
+Saving arbitrary build outputs
+By default, a GitHub Actions workflow using setup-gradle will record the log output and any Build Scan links for your build, but any output files generated by the build will not be saved.
+
+To save selected files from your build execution, you can use the core Upload-Artifact action. For example:
+
+jobs:
+  gradle:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Run build with Gradle wrapper
+      run: ./gradlew build --scan
+
+    - name: Upload build reports
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: build-reports
+        path: **/build/reports/
+Use of custom init-scripts in Gradle User Home
+Note that the action collects information about Gradle invocations via an Initialization Script located at USER_HOME/.gradle/init.d/gradle-actions.build-result-capture.init.gradle.
+
+If you are adding any custom init scripts to the USER_HOME/.gradle/init.d directory, it may be necessary to ensure these files are applied before gradle-actions.build-result-capture.init.gradle. Since Gradle applies init scripts in alphabetical order, one way to ensure this is via file naming.
+
+Gradle Wrapper validation
+By default, this action will perform the same wrapper validation as is performed by the dedicated wrapper-validation action. This means that invalid wrapper jars will be automatically detected when using setup-gradle.
+
+If you do not want wrapper-validation to occur automatically, you can disable it:
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        validate-wrappers: false
+If your repository uses snapshot versions of the Gradle wrapper, such as nightly builds, then you'll need to explicitly allow snapshot wrappers in wrapper validation. These are not allowed by default.
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        validate-wrappers: true
+        allow-snapshot-wrappers: true
+If you need more advanced configuration, then you're advised to continue using a separate workflow step with gradle/actions/wrapper-validation.
+
+Support for GitHub Enterprise Server (GHES)
+You can use the setup-gradle action on GitHub Enterprise Server, and benefit from the improved integration with Gradle. Depending on the version of GHES you are running, certain features may be limited:
+
+Build Scan links are captured and displayed in the GitHub Actions UI
+Easily run your build with different versions of Gradle
+Save/restore of Gradle User Home (requires GHES v3.5+ : GitHub Actions cache was introduced in GHES 3.5)
+Support for GitHub Actions Job Summary (requires GHES 3.6+ : GitHub Actions Job Summary support was introduced in GHES 3.6). In earlier versions of GHES, the build-results summary and caching report will be written to the workflow log, as part of the post-action step.
+GitHub Dependency Graph support
+Important
+
+The simplest (and recommended) way to generate a dependency graph is via a separate workflow using gradle/actions/dependency-submission. This action will attempt to detect all dependencies used by your build without building and testing the project itself.
+
+See the dependency-submission documentation for up-to-date documentation.
+
+The setup-gradle action has support for submitting a GitHub Dependency Graph snapshot via the GitHub Dependency Submission API.
+
+The dependency graph snapshot is generated via integration with the GitHub Dependency Graph Gradle Plugin and saved as a workflow artifact. The generated snapshot files can be submitted either in the same job or in a subsequent job (in the same or a dependent workflow).
+
+The generated dependency graph snapshot reports all of the dependencies that were resolved during a build execution, and is used by GitHub to generate Dependabot Alerts for vulnerable dependencies, as well as to populate the Dependency Graph insights view.
+
+Basic usage
+You enable GitHub Dependency Graph support by setting the dependency-graph action parameter. Valid values are:
+
+Option	Behaviour
+disabled	Do not generate a dependency graph for any build invocations.
+This is the default.
+
+generate	Generate a dependency graph snapshot for each build invocation.
+generate-and-submit	Generate a dependency graph snapshot for each build invocation, and submit these via the Dependency Submission API on completion of the job.
+generate-and-upload	Generate a dependency graph snapshot for each build invocation, saving it as a workflow artifact.
+download-and-submit	Download any previously saved dependency graph snapshots, and submit them via the Dependency Submission API. This can be useful to submit dependency graphs for pull requests submitted from repository forks.
+Example of a CI workflow that generates and submits a dependency graph:
+
+name: CI build
+on:
+  push:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup Gradle to generate and submit dependency graphs
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        dependency-graph: generate-and-submit
+    - name: Run the usual CI build (dependency-graph will be generated and submitted post-job)
+      run: ./gradlew build
+The contents: write permission is required to submit (but not generate) the dependency graph file. Depending on repository settings, this permission may be available by default or may need to be explicitly enabled in the workflow file (as above).
+
+Important
+
+The above configuration will work for workflows that run as a result of commits to a repository branch, but not when a workflow is triggered by a PR from a repository fork. This is because the contents: write permission is not available when executing a workflow for a PR submitted from a forked repository. For a configuration that supports this setup, see Dependency Graphs for pull request workflows.
+
+Making dependency graph failures cause Job failures
+By default, if a failure is encountered when generating or submitting the dependency graph, the action will log the failure as a warning and continue. This allows your workflow to be resilient to dependency graph failures, in case dependency graph production is a side-effect rather than the primary purpose of a workflow.
+
+If instead, you have a workflow whose primary purpose is to generate and submit a dependency graph, it makes sense for this workflow to fail if the dependency graph cannot be generated or submitted. You can enable this behavior with the dependency-graph-continue-on-failure parameter, which defaults to true.
+
+# Ensure that the workflow Job will fail if the dependency graph cannot be submitted
+- uses: gradle/actions/setup-gradle@v6
+  with:
+    dependency-graph: generate-and-submit
+    dependency-graph-continue-on-failure: false
+Using a custom plugin repository
+By default, the action downloads the github-dependency-graph-gradle-plugin from the Gradle Plugin Portal (https://plugins.gradle.org). If your GitHub Actions environment does not have access to this URL, you can specify a custom plugin repository to use.
+
+Do so by setting the GRADLE_PLUGIN_REPOSITORY_URL environment variable with your Gradle invocation. The GRADLE_PLUGIN_REPOSITORY_USERNAME and GRADLE_PLUGIN_REPOSITORY_PASSWORD can be used when the plugin repository requires authentication.
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup Gradle to generate and submit dependency graphs
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        dependency-graph: generate-and-submit
+    - name: Run a build, resolving the 'dependency-graph' plugin from the plugin portal proxy
+      run: ./gradlew build
+      env:
+        GRADLE_PLUGIN_REPOSITORY_URL: 'https://gradle-plugins-proxy.mycorp.com'
+
+        # Set the following variables if your custom plugin repository requires authentication
+        # GRADLE_PLUGIN_REPOSITORY_USERNAME: "username"
+        # GRADLE_PLUGIN_REPOSITORY_PASSWORD: ${secrets.MY_REPOSITORY_PASSWORD}
+Choosing which Gradle invocations will generate a dependency graph
+Once you enable the dependency graph support for a workflow job (via the dependency-graph parameter), dependencies will be collected and reported for all subsequent Gradle invocations. If you have a Gradle build step that you want to exclude from dependency graph generation, you can set the GITHUB_DEPENDENCY_GRAPH_ENABLED environment variable to false.
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 17
+
+    - name: Setup Gradle to generate and submit dependency graphs
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        dependency-graph: generate-and-submit
+    - name: Build the app, generating a graph of dependencies required
+      run: ./gradlew :my-app:assemble
+    - name: Run all checks, disabling dependency graph generation
+      run: ./gradlew check
+      env:
+        GITHUB_DEPENDENCY_GRAPH_ENABLED: false
+Filtering which Gradle Configurations contribute to the dependency graph
+If you do not want the dependency graph to include every dependency configuration in every project in your build, you can limit the dependency extraction to a subset of these.
+
+See the documentation for dependency-submission and the GitHub Dependency Graph Gradle Plugin for details.
+
+Gradle version compatibility
+Dependency-graph generation is compatible with most versions of Gradle >= 5.2, and is tested regularly against Gradle versions 5.2.1, 5.6.4, 6.0.1, 6.9.4, 7.1.1 and 7.6.3, as well as all patched versions of Gradle 8.x.
+
+A known exception to this is that Gradle 7.0, 7.0.1, and 7.0.2 are not supported.
+
+See here for complete compatibility information.
+
+Develocity Build Scan® integration
+Publishing a Develocity Build Scan can be very helpful for Gradle builds run on GitHub Actions. Each Build Scan provides a detailed report of the execution of the build, including which tasks were executed and the results of any test execution.
+
+The setup-gradle plugin provides a number of features to enable and enhance publishing Build Scans® to a Develocity instance.
+
+Publishing to scans.gradle.com
+If you don't have a a private Develocity instance, you can easily publish Build Scans to the free, public Develocity instance (https://scans.gradle.com).
+
+To publish to https://scans.gradle.com, you must specify in your workflow that you accept the Gradle Terms of Use.
+
+    - name: Setup Gradle to publish build scans
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        build-scan-publish: true
+        build-scan-terms-of-use-url: 'https://gradle.com/terms-of-service'
+        build-scan-terms-of-use-agree: 'yes'
+
+    - name: Run a Gradle build - a build scan will be published automatically
+      run: ./gradlew build
+If your build is configured to publish on demand using onlyIf { false }, setting build-scan-publish: true will not force a scan to be published.
+
+Managing Develocity access keys
+Develocity access keys are long-lived, creating risks if they are leaked. To mitigate this risk this, the setup-gradle action can automatically attempt to obtain a short-lived access token to use when authenticating with Develocity. The short-lived access token will then be used wherever a Develocity access key is required.
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        develocity-access-key: ${{ secrets.MY_DEVELOCITY_ACCESS_KEY }} # Long-lived access key, visiblility is restricted to this step.
+
+    # Subsequent steps will automatically use a short-lived access token to authenticate with Develocity
+    - name: Run a Gradle build that is configured to publish to Develocity.
+      run: ./gradlew build
+Increasing the expiry time for Develocity access tokens
+By default, a short-lived Develocity access token will be valid for 2 hours from the time it is generated. If your workflows take longer than 2 hours to complete, you may see failure to publish Build Scans due to access token expiry.
+
+To avoid this, use the develocity-token-expiry parameter to specify a different token expiry in hours.
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        develocity-access-key: ${{ secrets.MY_DEVELOCITY_ACCESS_KEY }}
+        develocity-token-expiry: '8' # The number of hours that the access token should remain valid (max 24).
+Develocity access key supplied as environment variable
+The preferred mechanism is to supply the long-lived Develocity access key directly to setup-gradle via the develocity-access-key input variable. However, the action will also detect an access key configured as an environment variable, such as DEVELOCITY_ACCESS_KEY or GRADLE_ENTERPRISE_ACCESS_KEY. In this case, the environment variable value will be replaced by a short-lived access token, thus hiding the long-lived access key from subsequent steps.
+
+env:
+  DEVELOCITY_ACCESS_KEY: ${{ secrets.MY_DEVELOCITY_ACCESS_KEY }}
+
+jobs:
+  build-with-gradle:
+    runs-on: ubuntu-latest
+    steps:
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    # The build will automatically use a short-lived access token to authenticate with Develocity
+    - name: Run a Gradle build that is configured to publish to Develocity.
+      run: ./gradlew build
+Failure to obtain a short-lived access token
+If a short-lived token cannot be retrieved (for example, if the Develocity server version is lower than 2024.1):
+
+If the access key is provided via develocity-access-key, then no access token is set and authentication with Develocity will not succeed.
+If the access key is provided via an environment variable, a warning will be logged and the environment variable will be left as-is. This can result in long-lived access keys being unintentionally exposed to other workflow steps. For more information on short-lived tokens, see Develocity API documentation.
+Develocity plugin injection
+The setup-gradle action provides support for transparently injecting and configuring the Develocity Gradle plugin into any Gradle build, without any modification to the project sources. This allows Build Scans to be published for a repository without any changes to the project sources.
+
+Develocity injection is achieved via an init-script installed into Gradle User Home, which is enabled and parameterized via environment variables.
+
+The same auto-injection behavior is available for the Common Custom User Data Gradle plugin, which enriches any build scans published with additional useful information.
+
+Enabling Develocity injection
+To enable Develocity injection for your build, you must provide the required configuration via inputs.
+
+Here's a minimal example:
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        develocity-injection-enabled: true
+        develocity-url: 'https://develocity.your-server.com'
+        develocity-plugin-version: '4.0'
+
+    - name: Run a Gradle build with Develocity injection enabled
+      run: ./gradlew build
+This configuration will automatically apply v4.6.1 of the Develocity Gradle plugin, and publish build scans to https://develocity.your-server.com.
+
+This example assumes that the develocity.your-server.com server allows anonymous publishing of build scans. In the likely scenario that your Develocity server requires authentication, you will also need to pass a valid Develocity access key taken from a secret:
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+      with:
+        develocity-access-key: ${{ secrets.MY_DEVELOCITY_ACCESS_KEY }}
+
+    - name: Run a Gradle build with Develocity injection enabled
+      run: ./gradlew build
+      with:
+        develocity-injection-enabled: true
+        develocity-url: 'https://develocity.your-server.com'
+        develocity-plugin-version: '4.0'
+This access key will be used during the action execution to get a short-lived token and set it to the DEVELOCITY_ACCESS_KEY environment variable.
+
+Configuring Develocity injection
+The init-script supports several additional configuration parameters that you may find useful. All configuration options (required and optional) are detailed below:
+
+Variable	Required	Description
+develocity-injection-enabled	✅	enables Develocity injection
+develocity-url	✅	the URL of the Develocity server
+develocity-allow-untrusted-server		allow communication with an untrusted server; set to true if your Develocity instance is using a self-signed certificate
+develocity-capture-file-fingerprints		enables capturing the paths and content hashes of each individual input file
+develocity-enforce-url		enforce the configured Develocity URL over a URL configured in the project's build; set to true to enforce publication of build scans to the configured Develocity URL
+develocity-plugin-version	✅	the version of the Develocity Gradle plugin to apply
+develocity-ccud-plugin-version		the version of the Common Custom User Data Gradle plugin to apply, if any
+gradle-plugin-repository-url		the URL of the repository to use when resolving the Develocity and CCUD plugins; the Gradle Plugin Portal is used by default
+gradle-plugin-repository-username		the username for the repository URL to use when resolving the Develocity and CCUD plugins
+gradle-plugin-repository-password		the password for the repository URL to use when resolving the Develocity and CCUD plugins; Consider using secrets to pass the value to this variable
+The input parameters can be expressed as environment variables following the relationships outlined in the table below:
+
+Input	Environment Variable
+develocity-injection-enabled	DEVELOCITY_INJECTION_ENABLED
+develocity-url	DEVELOCITY_INJECTION_URL
+develocity-enforce-url	DEVELOCITY_INJECTION_ENFORCE_URL
+develocity-allow-untrusted-server	DEVELOCITY_INJECTION_ALLOW_UNTRUSTED_SERVER
+develocity-capture-file-fingerprints	DEVELOCITY_INJECTION_CAPTURE_FILE_FINGERPRINTS
+develocity-plugin-version	DEVELOCITY_INJECTION_DEVELOCITY_PLUGIN_VERSION
+develocity-ccud-plugin-version	DEVELOCITY_INJECTION_CCUD_PLUGIN_VERSION
+gradle-plugin-repository-url	DEVELOCITY_INJECTION_PLUGIN_REPOSITORY_URL
+gradle-plugin-repository-username	اسم مستخدم مستودع إضافة حقن مدينة التطوير
+كلمة مرور مستودع المكون الإضافي لـ gradle	كلمة مرور مستودع إضافة حقن مدينة التطوير
+إليك مثال باستخدام متغيرات البيئة:
+
+    - name: Setup Gradle
+      uses: gradle/actions/setup-gradle@v6
+
+    - name: Run a Gradle build with Develocity injection enabled with environment variables
+      run: ./gradlew build
+      env:
+        DEVELOCITY_INJECTION_ENABLED: true
+        DEVELOCITY_INJECTION_URL: https://develocity.your-server.com
+        DEVELOCITY_INJECTION_ENFORCE_URL: true
+        DEVELOCITY_INJECTION_DEVELOCITY_PLUGIN_VERSION: '4.0'
+        DEVELOCITY_INJECTION_CCUD_PLUGIN_VERSION: '2.2.1'
+التحقق من التبعية
+تعتمد تقنيات حقن التطوير، ونشر فحص البناء، وإنشاء مخطط التبعيات، على تطبيق إضافات خارجية على عملية البناء. إذا كان مشروعك مُفعّلاً فيه التحقق من التبعيات ، فستحتاج إلى تحديث بيانات التحقق الوصفية لتوثيق هذه الإضافات.
+
+كل من هذه الإضافات موقّعة من قبل Gradle، ويمكنك ببساطة إضافة المقتطف التالي إلى dependency-verificaton.xmlملفك:
+
+<trusted-keys>
+   <trusted-key id="7B79ADD11F8A779FE90FD3D0893A028475557671">
+      <trusting group="com.gradle"/>
+      <trusting group="org.gradle"/>
+   </trusted-key>
+   <trusted-key id="E2879931BCA1A42E55F2D64DD9B2DFBD9F3298BA">
+      <trusting group="org.gradle"/>
+   </trusted-key>
+</trusted-keys>
+تم إدراج مفتاحين لأن Gradle قام بتدوير مفتاح التوقيع الخاص به، والمكونات الإضافية التي يتم تطبيقها بواسطة هذه الإجراءات ليست جميعها موقعة بنفس المفتاح:
+
+E2879931BCA1A42E55F2D64DD9B2DFBD9F3298BAهذا هو مفتاح التوقيع الفرعي الحالي. github-dependency-graph-gradle-pluginيتم توقيع الملف المستخدم لإنشاء مخطط التبعية باستخدام هذا المفتاح بدءًا من الإصدار 1.5.01.
+7B79ADD11F8A779FE90FD3D0893A028475557671هذا هو المفتاح القديم، الذي تم إلغاؤه لاحقًا. ومع ذلك، لا يزال مطلوبًا: فمكوّن Develocity Gradle الإضافي ( com.gradle) مُوقّع به، وكذلك org.gradleإصدارات المكوّن الإضافي التي صدرت قبل عملية التدوير.
+احتفظ بكلا الإدخالين إلا إذا قمت بتثبيت إصدارات البرنامج المساعد وتأكدت من المفتاح الذي يستخدمه كل منها.
+

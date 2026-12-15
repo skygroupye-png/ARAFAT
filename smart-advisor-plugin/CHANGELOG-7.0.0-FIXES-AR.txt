@@ -1,0 +1,322 @@
+================================================================================
+سجل الإصلاحات والتدقيق - إضافة Smart Advisor AI Agent (الإصدار 7.0.0)
+================================================================================
+
+تم فحص الإضافة بالكامل مع الحفاظ على جميع وظائف الإصدار 7.0.0، والمهارات،
+ومسارات REST (`smart-advisor/v1/...`)، وتكامل `SA_AutoMate_Integration`، وسلسلة
+مزوّدي الذكاء الاصطناعي (`Gateway -> Ollama -> Gemini`) دون المساس بإعدادات
+Meta أو رقم WhatsApp الإنتاجي أو إرسال رسائل حقيقية أثناء الاختبار.
+
+--------------------------------------------------------------------------------
+أولاً: الإصلاحات الحرجة المطلوبة
+--------------------------------------------------------------------------------
+
+1) استعادة Outbox عند تكرار Webhook (`Idempotency-Replayed`)
+   الملفات المعدلة:
+   - `services/class-meta-whatsapp-webhook.php`
+   - `services/class-whatsapp-outbox.php`
+   التفاصيل:
+   - عند استلام `Idempotency-Replayed: true` من `SA_WhatsApp_Reply` (أي أن الرد
+     حُفظ في Inbox سابقاً وانقطعت العملية قبل إنشاء Outbox)، يتم استرجاع الرد
+     المحفوظ مباشرة دون إعادة استدعاء النموذج أو توليد رد جديد.
+   - يتم التحقق أولاً من `SA_WhatsApp_Outbox::get_by_idempotency_key(...)`؛ فإذا لم
+     يوجد سجل Outbox مرتبط بالرسالة الواردة يُنشأ السجل من الرد المحفوظ باستخدام
+     مفتاح تفرد `whatsapp_cloud:{inbound_message_id}` (المرتبط بـ UNIQUE KEY في
+     قاعدة البيانات) لمنع إنشاء أكثر من سجل للرسالة نفسها.
+   - إذا وُجد السجل مسبقاً في أي حالة (`SENT`، `DELIVERED`، `READ`، `SENDING`،
+     `UNCERTAIN`، `PARTIAL_FAILED`، `FAILED`، `CANCELLED`، `DRAFT_READY`) يتم
+     تجاهل إعادة الإرسال بالكامل مع احترام أوضاع `draft_only` و`schedule_hybrid`
+     و`auto_api`.
+
+2) معالجة حالة عدم الجزم (`UNCERTAIN`) ومنع إعادة الإرسال التلقائي الأعمى
+   الملفات المعدلة:
+   - `services/class-whatsapp-outbox.php`
+   - `services/class-meta-whatsapp-webhook.php`
+   - `core/class-whatsapp-outbox-admin.php`
+   التفاصيل:
+   - إضافة الحالة الجديدة `STATUS_UNCERTAIN` (`UNCERTAIN`) إلى `SA_WhatsApp_Outbox`
+     وإخراجها نهائياً من `get_due_queued()` و`claim_for_send()` و`prepare_for_immediate_retry()`.
+   - إزالة فك قفل `SENDING` التلقائي وإعادة إرساله من `claim_for_send()` لأن واجهة
+     Meta `/messages` لا توفر idempotency تلقائياً عند انقطاع الشبكة (ولذلك لا يُدّعى
+     وجود ضمان exactly-once تلقائي من طرف Meta).
+   - إضافة `reconcile_stale_sending_locks()` لتصفية الأقفال المنتهية وتحويلها إلى
+     `UNCERTAIN` للمراجعة الإدارية بدلاً من إعادة الإرسال التلقائي.
+   - انتقال أي محاولة إرسال غير محسومة (مهلة/خطأ اتصال `WP_Error`، HTTP 408، HTTP >= 500،
+     أو استجابة 2xx بدون `messages[0].id`) إلى `UNCERTAIN` عبر `mark_uncertain()` مع حفظ
+     `inbound_message_id` و`attempt_count` و`attempted_at` وسبب الحالة داخل
+     `payload_json['uncertain_meta']`.
+   - تحديث `get_by_wamid()` و`apply_status_webhook()` لدعم ترقية `UNCERTAIN` إلى
+     `SENT`/`DELIVERED`/`READ` عند وصول إشعار Meta Webhook يحمل الـ `wamid`.
+   - إضافة أدوات المراجعة الإدارية الصريحة في لوحة التحكم:
+     - `confirm_uncertain_sent`: اعتماد العنصر كمرسل (مع إمكانية إدخال `wamid` يدوي).
+     - `force_retry_uncertain`: إعادة إدخال العنصر يدوياً في الطابور بعد التحقق.
+     - `mark_closed`: إغلاق العنصر نهائياً كـ `CANCELLED`.
+
+3) إصلاح إرسال بطاقات المنتجات المتعددة والنتائج الجزئية (`PARTIAL_FAILED`)
+   الملفات المعدلة:
+   - `services/class-meta-whatsapp-webhook.php`
+   - `services/class-whatsapp-outbox.php`
+   - `core/class-whatsapp-outbox-admin.php`
+   التفاصيل:
+   - إضافة الحالة الجديدة `STATUS_PARTIAL_FAILED` (`PARTIAL_FAILED`).
+   - تطوير `send_graph_messages( $messages, $prior_results )` لتتبع نتيجة كل رسالة/بطاقة
+     على حدة في مصفوفة `delivery_results` (حالة كل فهرس، رقم `wamid` الخاص به،
+     رمز HTTP، نص الخطأ المقتضب، حالة التوصيل من Webhook).
+   - الحفاظ على ترتيب الرسائل وروابط المنتجات والصور، والتوقف المنضبط عند أول فشل حتمي
+     أو خطأ غير مؤكد دون إرسال البطاقات اللاحقة خارج الترتيب، مع تعطيل التدهور التلقائي
+     بعد أي استجابة غير مؤكدة.
+   - عدم تسجيل الدفعة كـ `SENT` أبداً إذا نجحت بعض الرسائل وفشلت أخرى: تُحفظ الدفعة
+     بـ `PARTIAL_FAILED` (أو `UNCERTAIN` إن وقع غموض شبكي بعد نجاحات سابقة) مع حفظ جميع
+     `wamids` للرسائل الناجحة.
+   - عند إعادة المحاولة اللاحقة، يتخطى النظام تلقائياً كل فهرس حالته `sent` في
+     `delivery_results` ويرسل الرسائل المتبقية فقط، وتدعم `get_by_wamid()` و`apply_status_webhook()`
+     تحديث حالة كل بطاقة عبر الـ `wamid` الثانوي دون إنهاء حالة `PARTIAL_FAILED` قبل اكتمال الكل.
+
+4) إصلاح فهم اللغة العربية والبحث والميزانية في المتجر
+   الملفات المعدلة:
+   - `services/class-agent-core.php`
+   - `services/class-conversation-analyzer.php`
+   - `services/class-taxonomy-tree-resolver.php`
+   - `services/class-category-intent-service.php`
+   - `services/class-smart-search.php`
+   - `services/class-whatsapp-reply.php`
+   التفاصيل:
+   - توحيد `normalize_ar()` (الألف والهمزات `أ/إ/آ/ٱ -> ا`، التاء المربوطة `ة -> ه`،
+     الياء والألف المقصورة والهمزة على نبرة `ى/ئ -> ي`، `ؤ -> و`، الأرقام العربية/الفارسية
+     `٠-٩ / ۰-۹ -> 0-9`، إزالة التشكيل والتطويل وعلامات الترقيم وتوحيد المسافات) دون
+     تشويه معنى الكلمات.
+   - إضافة `extract_budget_max()` و`extract_search_keywords()` في `SA_Agent_Core`، وتوسيع
+     المصنف المحلي `local_classify_fallback()` و`detect_deterministic_intent()` ليشمل
+     اللهجات (ابغى/ابي/اشتي/بدي/عايز/بكم...) والتحيات المركبة (مثل "هلا والله صباح النور")
+     والموافقات المركبة (مثل "نعم اعتمد").
+   - إضافة مفهوم `kitchen_organizer` في `SA_Taxonomy_Tree_Resolver` قبل المفهوم العام للمطبخ
+     لتحسين دقة البحث عن منظمات المطبخ.
+   - ربط حالة الاختبار: `"ابغى شيء يرتب اغراضي في المطبخ بحدود 300"` -> `intent: product_search`,
+     `tool: smart_search`, `budget_max: 300`، والبحث في منتجات WooCommerce الحقيقية فقط
+     دون اختراع منتجات أو أسعار عند عدم التوفر.
+
+--------------------------------------------------------------------------------
+ثانياً: مشاكل إضافية مكتشفة وموثقة ومعالجة أثناء التدقيق (قاعدة 10)
+--------------------------------------------------------------------------------
+
+1) حذف الميزانية صامتاً في `Service_Conversation_Analyzer::analyze()`
+   - كانت `analyze()` تنفذ `unset( $known['budget_max'], $known['budget_sort'] )` في 3 مواضع،
+     مما يضيع الحد الأعلى للميزانية قبل وصوله لـ `Service_Smart_Search`. تم الإبقاء على
+     `budget_max` و`budget_sort` واستخراجهما في `extract_search_filters()`.
+
+2) تجاهل `budget_max` في مسار البحث التكميلي داخل `Service_Smart_Search`
+   - `find_with_category_filters()` كانت تستدعي `find_by_name_contains()` دون تمرير
+     `budget_max` و`budget_sort`، كما لم تكن `find_by_name_contains()` تستدعي
+     `apply_budget_filter()`. تم إصلاح الموضعين وإضافة تفكيك الكلمات والمرادفات العربية.
+
+3) سقوط فلاتر الميزانية وكلمات التنظيم في `SA_Category_Intent_Service`
+   - `find_direct_products_for_unmatched_query()` لم تكن تمرر `$extracted['filters']`
+     (وبالتالي لم يُطبق `budget_max`)، وكانت كلمات اللهجة/التنظيم مثل "شيء / اغراضي / يرتب /
+     بحدود" تمنع استخراج الكلمات المفتاحية النظيفة. تمت معالجة الموضعين.
+
+4) تسرب نصوص أخطاء حساسة في `Core_Gemini`
+   - أضيفت دالة `Core_Gemini::redact_error_text()` وطُبقت على سجلات الأخطاء ورسائل
+     `WP_Error` المرجعة لإخفاء مفاتيح API ورموز Bearer ورموز Meta قبل الحفظ أو العرض.
+
+5) سقوط احتمالي إلى التوليد العام عند فراغ نتائج `Agent Core` في `SA_WhatsApp_Reply`
+   - عند رجوع 0 منتجات من `TOOL_SMART_SEARCH` أو `TOOL_CATEGORY_PIPELINE` كان المسار قد
+     يسقط إلى رد مولد قد يذكر منتجات غير موجودة؛ أُضيف رد واضح بعدم توفر منتجات مطابقة
+     في المخزون الحقيقي، مع ترقية `search_catalog_by_keyword()` لتطبيق `budget_max`.
+
+6) ثغرة في محاكي قاعدة البيانات داخل `tests/test-7.0.0-phase5-dashboard-and-retry.php`
+   - لم يكن `SA_Phase5_Mock_WPDB::query()` يعالج استعلام `INSERT IGNORE INTO wp_sa_whatsapp_outbox`
+     الفعلي الذي يستخدمه `SA_WhatsApp_Outbox::enqueue()`، كما لم يكن يتعامل مع حالات
+     `PARTIAL_FAILED` و`UNCERTAIN` واستعلام `WHERE status = 'SENDING'`. تم إصلاح المحاكي
+     ليطابق استعلامات `SA_WhatsApp_Outbox` الحقيقية.
+
+--------------------------------------------------------------------------------
+ثالثاً: إضافة قسم «إعدادات Meta WhatsApp Cloud API» الآمن
+--------------------------------------------------------------------------------
+
+الملفات المعدلة:
+- `core/class-settings.php`
+- `core/class-whatsapp-settings.php`
+- `services/class-meta-whatsapp-webhook.php`
+- `core/class-whatsapp-outbox-admin.php`
+
+التفاصيل:
+1) إنشاء قسم مستقل رقم `5. إعدادات Meta WhatsApp Cloud API` داخل تبويب
+   `إعدادات الربط العامة` ضمن `SA_WhatsApp_Settings` دون إنشاء نظام إعدادات
+   موازٍ، مع ترقيم قسم التسليم الهجين إلى `6`.
+2) الحقول المضافة:
+   - `Phone Number ID` (تحقق 5 إلى 32 رقماً إنجليزياً).
+   - `Access Token` (حقل سري `password`، طول 10 إلى 2048 حرفاً).
+   - `App Secret` (حقل سري `password`، طول 8 إلى 2048 حرفاً).
+   - `Graph API Version` (صيغة قياسية مثل `v23.0`، الافتراضي `v23.0`).
+3) أولوية المصدر وعرضه:
+   - أولوية مطلقة لثوابت `wp-config.php` (`SA_META_WA_PHONE_NUMBER_ID`،
+     `SA_META_WA_ACCESS_TOKEN`، `SA_META_WA_APP_SECRET`، `SA_META_WA_GRAPH_VERSION`)،
+     والرجوع إلى قاعدة البيانات فقط عند غياب الثابت أو فراغه.
+   - عرض شارة مصدر واضحة لكل حقل (`wp-config.php` أو `قاعدة البيانات` أو
+     `الافتراضي` أو `غير مضبوط`) في الإعدادات وفي بطاقة حالة Outbox.
+4) التشفير وتخزين الأسرار (`AES-256-GCM` + `autoload = false`):
+   - تشفير `Access Token` و`App Secret` عبر `AES-256-GCM` (OpenSSL الأساسي مع
+     مسار احتياطي Sodium AES-256-GCM ورفض الحفظ كنص صريح إذا تعذر التشفير)
+     باستخدام مفتاح 256-bit مشتق عبر `HKDF-SHA256` من مفاتيح وأملاح WordPress
+     (`AUTH_KEY`, `SECURE_AUTH_KEY`, ...)، مع ربط `AAD` باسم الحقل ومنع التلاعب.
+   - تخزين الأسرار المشفرة في خيار مستقل `sa_whatsapp_meta_secrets` مع
+     `autoload = false` وفصلها تماماً عن `sa_whatsapp_config` و`get_config()`.
+5) حماية العرض والتعديل والحذف:
+   - عدم إرجاع القيم السرية إلى المتصفح أبداً، وعرض الحقول السرية فارغة مع عبارة
+     «محفوظ — اتركه فارغاً للإبقاء عليه» وإبقاء السر القديم كما هو عند تركه فارغاً.
+   - إضافة زر مستقل لتغيير كل سر وخيار حذف مستقل (`clear_meta_access_token`،
+     `clear_meta_app_secret`).
+   - حماية الحفظ وطلب الاختبار عبر صلاحية `manage_options` (بما فيها مرشح
+     `option_page_capability_sa_whatsapp_group`) و`nonce` والتحقق من المدخلات.
+   - تطبيق `SA_WhatsApp_Settings::redact_secrets()` على أخطاء Meta Graph API
+     والنقل لمنع تسرب التوكن أو App Secret في السجلات أو الاستجابات.
+6) زر «اختبار اتصال Meta» والحفاظ على التوافق:
+   - فحص قراءة فقط (`GET https://graph.facebook.com/{version}/{phone_id}?fields=...`)
+     عبر AJAX (`wp_ajax_sa_test_meta_connection`) دون إرسال أي رسالة حقيقية.
+   - الإبقاء على `SA_META_WA_VERIFY_TOKEN` في `wp-config.php` كما هو دون استبدال،
+     وعدم تعديل مسارات REST أو `SA_AutoMate_Integration` أو أوضاع Outbox أو رقم
+     WhatsApp الإنتاجي أو تفعيل الإرسال التلقائي أو إضافة Embedded Signup.
+
+--------------------------------------------------------------------------------
+رابعاً: النسخ الاحتياطية والملفات المضافة
+--------------------------------------------------------------------------------
+- نُسخة احتياطية أصلية محفوظة في: `.backups/pre-7.0.0-audit/` و`.backups/pre-7.0.0-hybrid-search/`
+  (محفوظة محلياً ومُستثناة من حزمة ZIP النهائية).
+- مجموعات الاختبار المضافة في التدقيق والربط والبحث الهجين:
+  - `tests/test-7.0.0-phase6-audit-regressions.php` (مربوطة بـ `tests/run-all-7.0.0-tests.php`).
+  - `tests/test-7.0.0-phase7-meta-settings-crypto.php` (مربوطة بـ `tests/run-all-7.0.0-tests.php`).
+  - `tests/test-7.0.0-phase8-intent-hybrid-search.php` (مربوطة بـ `tests/run-all-7.0.0-tests.php`).
+
+--------------------------------------------------------------------------------
+خامساً: نظام البحث الهجين المعتمد على فهم النية وبطاقة التصنيف الأقرب (Intent-First Hybrid Search)
+--------------------------------------------------------------------------------
+
+الملفات المضافة والمعدلة:
+- `services/class-unified-product-search.php` (جديد)
+- `services/class-agent-core.php`
+- `services/class-category-intent-service.php`
+- `services/class-whatsapp-reply.php`
+- `services/class-whatsapp-card-builder.php`
+- `services/class-automate-integration.php`
+- `core/class-chat-controller.php`
+- `assets/js/chat.js`
+- `smart-advisor.php`
+
+التفاصيل:
+1) تطوير `SA_Agent_Core::analyze_need()` و`extract_search_keywords()`:
+   - تحليل نية العميل واستخراج نوع الطلب، اسم/نوع المنتج، الغرض والاستخدام، المواصفات،
+     الميزانية القصوى (`budget_max`)، التصنيف المحتمل، المرادفات واللهجات العربية
+     (وخاصة اللهجة اليمنية مثل: «اشتي»، «أبغى»، «أريد»، «بحدود»، «رخيص»، «للاستخدام اليومي»)،
+     والأسئلة التوضيحية للطلبات الغامضة، وقواعد السلامة والملاءمة.
+   - إضافة النوايا الجديدة `recommendation` و`category_browse` و`more_products` وربط
+     `need_profile` داخل `plan_turn()` مع دعم كامل للتراجع المحلي عند تعطل LLM.
+2) إضافة طبقة البحث الموحدة `SA_Unified_Product_Search` بمراحلها الثلاث:
+   - المرحلة A: البحث الدلالي المعتمد على الاحتياج والمواصفات والميزانية من بيانات
+     WooCommerce الحقيقية (المنشورة والمرئية والقابلة للشراء والمتوفرة في المخزون فقط).
+   - المرحلة B: البحث الاحتياطي التلقائي بالكلمات المفتاحية والجذور والمرادفات عند
+     فراغ نتائج المرحلة A أو انخفاض الثقة أو غموض الطلب مع تطبيق نفس قيود الملاءمة والميزانية.
+   - المرحلة C: اختيار أدق تصنيف فرعي حقيقي (وتفضيل التصنيف الورقي على الأب العام)
+     وإنتاج بطاقة التصنيف `category_card` (`type => 'category_card'`، `cta_label => 'تصفح التصنيف'`)
+     مع رابط `get_term_link()` حقيقي وعدد المنتجات المتاحة وصورة التصنيف أو الأب الحقيقية فقط
+     (أو `''` عند غيابها — دون استعارة صور المنتجات).
+3) حراس الملاءمة وسلامة البشرة والميزانية:
+   - تصنيف النتائج إلى مطابقة (`!is_alternative`)، بدائل مناسبة (`is_alternative`)،
+     ومستبعدة كلياً (`unsuitable`) مع استبعاد الجنس المخالف (مثلاً استبعاد الصنادل النسائية
+     عند طلب «صندل رجالي») والمنتجات الأعلى من `budget_max`.
+   - حظر «زيت السعد» وزيوت إزالة الشعر/الجسم الثقيلة في استفسارات البشرة الدهنية والحبوب
+     مع تطبيق `medical_safety_applied` وإرفاق إخلاء مسؤولية غير طبي مختصر دون تشخيص مرضي.
+   - منع تكرار المنتجات في «أرسل المزيد» عبر تتبع `shown_product_ids` و`last_need_profile`.
+4) توحيد العرض عبر كل القنوات:
+   - ترتيب البطاقات في الدردشة وWhatsApp Cloud API والنسخ اليدوي وAutoMate AI:
+     المنتجات المطابقة أولاً ← البدائل المناسبة ← بطاقة التصنيف المشابه (`category_card`) ← السؤال التوضيحي.
+
+--------------------------------------------------------------------------------
+سادساً: إصلاحات أخطاء التشغيل الحي (السجل والتجربة الميدانية) والتحويل البشري الصامت لمرة واحدة
+--------------------------------------------------------------------------------
+
+الملفات المعدلة والمضافة:
+- `services/class-whatsapp-reply.php`
+- `services/class-category-intent-service.php`
+- `services/class-taxonomy-tree-resolver.php`
+- `services/class-customer-service-composer.php`
+- `services/class-agent-core.php`
+- `services/class-unified-product-search.php`
+- `tests/test-7.0.0-phase9-log-and-handoff.php` (جديد)
+- `tests/run-all-7.0.0-tests.php`
+
+التفاصيل:
+1) التحويل البشري الودي لمرة واحدة ثم الصمت التام (`One-Time Store Handoff + Silent Pause`):
+   - في `SA_WhatsApp_Reply`، عند عدم توفر المنتج أو الإجابة أو تحويل المحادثة لفريق
+     المتجر أو ورود رسالة تحويل مالي/عنوان توصيل/استفسار بانتظار الموظف، يُرسل الرد
+     مرة واحدة بصياغة بشرية لطيفة تذكر اسم المتجر الحقيقي (`get_bloginfo('name')` مثل
+     «فريق متجر أفتح يا سمسم»)، ويُفعَّل قفل إيقاف مؤقت للمرسل (`sa_wa_handoff_{hash}`)
+     بصلاحية افتراضية 24 ساعة (قابلة للتعديل عبر `sa_wa_handoff_pause_ttl`).
+   - أي رسائل لاحقة من نفس العميل خلال فترة القفل تتوقف بصمت (`skip_reply => true`,
+     `status => 'handoff_paused'`, `intent => 'HANDOFF_PAUSED_SILENT'`) دون إرسال أي
+     رد تلقائي مكرر حتى يتولى الموظف الرد أو تنتهي المهلة.
+
+2) تحسين الصياغة البشرية وتقليل النبرة الآلية:
+   - تحديث ردود `SA_Category_Intent_Service` و`SA_Unified_Product_Search` و`SA_Agent_Core`
+     و`SA_Customer_Service_Composer` لتكون بأسلوب خدمة عملاء طبيعي ودود مع الحفاظ
+     على توافق دلالات «غير متوفر» لاختبارات الانحدار السابقة.
+
+3) تصفية الضجيج والرسائل غير التجارية ومنع الردود العشوائية:
+   - تجاهل رسائل اختبار Meta التلقائية، وإشعارات المكالمات وروابط `call.whatsapp.com`،
+     ورسائل الخصم البنكي (`SA_WhatsApp_Reply::is_non_replyable_system_noise()`).
+   - تنظيف سابقة سجل المكالمة والتحيات المركبة (مثل `الوو`، `الوه`، `السلام عليكم
+     ورحمة الله وبركاته`) قبل تحليل الطلب التجاري.
+   - فصل عناوين التوصيل من العميل (`على هذا العنوان`، `الموقع . شارع...`) والروابط
+     والمواقع الخارجية (`الموقع الرسمي`، `علي اكسبرس`) عن مسار `ADDRESS FAST-PATH` الخاص
+     بعنوان المتجر، وتوجيه إشعارات الحوالات (`أودع/رسلت الفلوس/لحسابك`) للتحويل البشري
+     لمرة واحدة بدلاً من البحث عن منتجات.
+   - منع الرد التلقائي على عبارات الانتظار والمجاملات (`لا تسطيع الان الرد`، `يا غالي`،
+     `منتضر ردك`، `اوكيه`، `سابر`...) داخل محلل التصنيفات.
+
+4) إصلاحات دقة البحث والتصنيف المكتشفة من السجل:
+   - إصلاح فصل الكلمات الملتصقة بالبادئة العامية في `normalize_ar()` عبر `split_joined_prefixes()`
+     (مثل: `تبيعومستلزمات` -> `تبيعو مستلزمات`) في المحلل والوكيل والبحث الموحد.
+   - إصلاح تسرب جنس التصنيف الأب إلى الفروع في `SA_Taxonomy_Tree_Resolver::extract_node_gender()`
+     (بحيث لا يرث «عطر نسائي» وسم «عطور رجالية» من الأب) وزيادة عقوبة الجنس غير المطلوب.
+   - إضافة مرادفات اللحاف (`الحاف`/`اللحاف` -> `bedding_quilt`) ومصطلح `مستلزمات منزليه`.
+   - إصلاح خطأ المفتاح `$res['resolved_term']` -> `$res['term']` في
+     `SA_Unified_Product_Search::resolve_category_for_need()`.
+   - تعزيز الفصل بين منتجات حب الشباب/الحبوب وكريمات التجاعيد والشيخوخة.
+
+5) النسخ الاحتياطي والاختبار:
+   - نسخة احتياطية قبل هذه التعديلات محفوظة في `.backups/pre-7.0.0-log-and-handoff-fix/`.
+   - إضافة مجموعة الاختبارات `tests/test-7.0.0-phase9-log-and-handoff.php` وربطها بالمشغّل الموحد.
+
+--------------------------------------------------------------------------------
+سابعاً: إصلاح التحقق الخام لـ Meta Webhook وإدارة Verify Token المشفرة
+--------------------------------------------------------------------------------
+
+الملفات المعدلة والمضافة:
+- `services/class-meta-whatsapp-webhook.php`
+- `core/class-whatsapp-settings.php`
+- `tests/test-7.0.0-phase10-webhook-verify-token.php` (جديد)
+- `tests/run-all-7.0.0-tests.php`
+
+التفاصيل:
+1) إصلاح استجابة Meta Webhook Verification (`GET hub.challenge` خام):
+   - إضافة خطاف `rest_pre_serve_request` عبر `SA_Meta_WhatsApp_Webhook::serve_raw_verify_challenge()`
+     المحصور حصرياً في طلبات `GET` على المسار `/smart-advisor/v1/meta-whatsapp/webhook`
+     عند استجابة `200` بنوع `Content-Type: text/plain; charset=utf-8`، لطباعة قيمة
+     `hub.challenge` كنص HTTP خام مباشرة دون تغليف `wp_json_encode()` بعلامتي تنصيص.
+   - الإبقاء على معالجة `POST` والتحقق من التوقيع `X-Hub-Signature-256` وأخطاء `403`
+     وبقية مسارات REST دون أي تغيير أو تأثير جانبي.
+
+2) إضافة إدارة `Verify Token` بأولوية `wp-config.php` وبديل DB مشفر:
+   - أولوية مطلقة لثابت `SA_META_WA_VERIFY_TOKEN` في `wp-config.php` متى ما كان معرّفاً
+     دون استبدال الرمز الحالي أو توليد أي رمز تلقائياً.
+   - عند غياب الثابت في `wp-config.php`، يُحفظ `Verify Token` مشفراً عبر `AES-256-GCM`
+     مع ربط `AAD` بحقل `verify_token` وتخزينه في `sa_whatsapp_meta_secrets` (`autoload = false`).
+   - عرض حقل `password` فارغاً في الإعدادات مع أزرار التغيير والحذف المستقلين وشاملة
+     تصفية الأسرار عبر `SA_WhatsApp_Settings::redact_secrets()` وعدم كشف القيم في HTML
+     أو REST أو السجلات، مع إضافة `wp_unslash()` في `sanitize()` قبل التشفير لحماية
+     الرموز الخاصة من تشويه `options.php`.
+   - رفع أولوية `rest_pre_serve_request` إلى `99` مع فرض استبدال ترويسة `Content-Type`
+     وإضافة fallback آمن لـ `$_GET` في `SA_Meta_WhatsApp_Webhook::verify()`، مع إثبات
+     حتمية استخدام رابط `www` لتفادي تحويل Cloudflare 301 الذي يجرّد معاملات الاستعلام.
+   - نسخة احتياطية قبل التعديل محفوظة في `.backups/pre-7.0.0-webhook-verify-token-fix/`
+     و`.backups/pre-7.0.0-webhook-minimal-fix/`.
+
