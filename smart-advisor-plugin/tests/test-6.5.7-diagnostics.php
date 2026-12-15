@@ -206,4 +206,18 @@ assert_true_657( 'accepted' === ( $data['auth_status'] ?? '' ), 'Expected auth_s
 assert_true_657( 'tr-ok-657' === ( $data['diagnostic_trace']['trace_id'] ?? '' ), 'Expected propagated trace_id' );
 assert_true_657( in_array( 'reply_composed', $data['diagnostic_trace']['steps'] ?? [], true ), 'Expected reply_composed step' );
 
+$silent_resp = SA_WhatsApp_Reply::handle( new WP_REST_Request(
+    [ 'sender' => '966501234567', 'message' => 'جارٍ التحقق من رسائل جديدة' ],
+    [ 'X-SA-Trace-Id' => 'tr-skip-reply-657' ]
+) );
+$silent_data = $silent_resp->get_data();
+assert_true_657( true === ( $silent_data['skip_reply'] ?? false ), 'System notification must explicitly declare skip_reply' );
+assert_true_657( false === in_array( 'reply_composed', $silent_data['diagnostic_trace']['steps'] ?? [], true ), 'Intentional silence must not record reply_composed' );
+assert_true_657( 'reply_returned_to_app' === ( $silent_data['diagnostic_trace']['stage'] ?? '' ), 'Intentional silence must end at REST return, not reply composition' );
+$silent_events = array_values( array_filter( SA_Diagnostic_Logger::get_events(), function( $event ) {
+    return 'tr-skip-reply-657' === ( $event['trace_id'] ?? '' );
+} ) );
+assert_true_657( ! empty( $silent_events ) && 'UNKNOWN' === ( $silent_events[0]['outcome'] ?? '' ), 'Intentional silence must be logged as UNKNOWN' );
+assert_true_657( ! in_array( 'EMPTY_REPLY', $silent_events[0]['anomalies'] ?? [], true ), 'Intentional skip_reply must not be logged as EMPTY_REPLY' );
+
 echo "All 6.5.7 diagnostic checks passed\n";

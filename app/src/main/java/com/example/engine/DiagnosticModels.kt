@@ -33,7 +33,8 @@ enum class DiagnosticStage(val order: Int, val code: String, val labelAr: String
     STAGE_09_ENGINE_RESPONSE_RECEIVED(9, "engine_response_received", "9. استلام استجابة المحرك"),
     STAGE_10_REPLY_COMPOSED(10, "reply_composed", "10. معالجة الاستجابة إلى رد"),
     STAGE_11_REPLY_RETURNED_TO_APP(11, "reply_returned_to_app", "11. إرجاع الرد إلى التطبيق"),
-    STAGE_12_REPLY_DISPLAYED_TO_USER(12, "reply_displayed_to_user", "12. عرض أو إرسال الرد للمستخدم");
+    STAGE_12_REPLY_DISPLAYED_TO_USER(12, "reply_displayed_to_user", "12. مرحلة عرض الرد (تعريف تاريخي غير مثبت)"),
+    STAGE_13_REPLY_DISPATCH_ACCEPTED(13, "reply_dispatch_accepted", "13. قبول بدء الإرسال محلياً؛ ليس تأكيد تسليم");
 
     companion object {
         fun fromCode(raw: String?): DiagnosticStage? {

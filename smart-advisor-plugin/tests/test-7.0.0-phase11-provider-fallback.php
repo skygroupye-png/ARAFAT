@@ -179,4 +179,39 @@ update_option( SA_Settings::OPTION, [
 sa11_assert( false === get_transient( 'sa_cb_ollama' ) && false === get_transient( 'sa_cb_ollama_count' ), 'Saving SA_Settings immediately resets Core_Gemini circuit breakers' );
 sa11_assert( '' === get_option( SA_Settings::OPTION )['ollama_url'], 'Empty ollama_url persists cleanly as empty string' );
 
+// 5) Generic HTTP 400 remains non-retryable; expose only bounded provider error metadata
+$gateway_secret = 'sk-ThisIsSecretKey1234567890';
+$sa_test_options[ SA_Settings::OPTION ] = [
+    'provider'    => 'gateway',
+    'gateway_url' => 'https://gw.example.com/v1/chat/completions',
+    'gateway_key' => $gateway_secret,
+    'model'       => 'invalid-model',
+    'ollama_url'  => 'https://ollama.example.com/v1/chat/completions',
+    'ollama_model'=> 'qwen2.5:1.5b',
+    'api_key'     => 'AIzaTestGeminiKey123456',
+];
+$sa_test_transients = [];
+$sa_test_http_posts = [];
+$sa_test_http_queue = [
+    [
+        'response' => [ 'code' => 400 ],
+        'body'     => json_encode( [ 'error' => [
+            'message' => 'Unknown model ' . $gateway_secret,
+            'type'    => 'invalid_request_error',
+            'code'    => 'model_not_found',
+            'param'   => 'model',
+        ] ] ),
+    ],
+];
+$res_bad_request = Core_Gemini::chat( [ [ 'role' => 'user', 'content' => 'مرحبا' ] ], 'system' );
+$trace_bad_request = Core_Gemini::get_last_trace();
+sa11_assert( is_wp_error( $res_bad_request ) && 'bad_request' === $res_bad_request->get_error_code(), 'HTTP 400 remains classified as bad_request' );
+sa11_assert( 1 === count( $sa_test_http_posts ), 'Generic HTTP 400 must not dispatch a fallback request' );
+sa11_assert( false === $trace_bad_request['fallback_triggered'], 'Generic HTTP 400 must not be marked as a fallback transition' );
+sa11_assert( in_array( 'gateway_failed_bad_request', $trace_bad_request['steps'], true ), 'Trace identifies Gateway bad_request' );
+sa11_assert( 'model_not_found' === ( $res_bad_request->get_error_data()['provider_error']['code'] ?? '' ), 'Safe provider code is available as structured metadata' );
+sa11_assert( 400 === ( $res_bad_request->get_error_data()['http_status'] ?? 0 ), 'Original Gateway HTTP status is preserved' );
+sa11_assert( false !== strpos( $res_bad_request->get_error_message(), 'param=model' ), 'Safe parameter metadata appears in diagnostic message' );
+sa11_assert( false === strpos( $res_bad_request->get_error_message(), $gateway_secret ), 'Gateway secret is redacted from diagnostic message' );
+
 echo "ALL PHASE 11 TESTS PASSED!\n";

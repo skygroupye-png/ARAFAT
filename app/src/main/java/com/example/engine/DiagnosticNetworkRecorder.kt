@@ -4,6 +4,7 @@ import com.example.network.HttpTransport
 import com.example.network.ResponseOutcomeAnalyzer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -125,12 +126,16 @@ object DiagnosticNetworkRecorder {
                     analyzedOutcome?.status == ResponseOutcomeAnalyzer.ResponseStatus.FAILURE
 
                 val isWarning = analyzedOutcome?.status == ResponseOutcomeAnalyzer.ResponseStatus.WARNING
+                val intentionalNoReply = isIntentionalNoReply(parsedJson)
                 if (explicitLogicalFailure || isWarning) {
                     anomalies += DiagnosticAnomaly.HTTP_200_LOGICAL_FAILURE
                 }
-                if (traceSummary.emptyReply ||
-                    (expectReplyPayload && analyzedOutcome != null && analyzedOutcome.extractedText.isBlank() && !explicitLogicalFailure && !isWarning && isReplyEmptyInJson(parsedJson))
-                ) {
+                val expectedReplyMissing = expectReplyPayload &&
+                    !intentionalNoReply &&
+                    !explicitLogicalFailure &&
+                    !isWarning &&
+                    (result.body.isBlank() || isReplyEmptyInJson(parsedJson))
+                if ((!intentionalNoReply && traceSummary.emptyReply) || expectedReplyMissing) {
                     anomalies += DiagnosticAnomaly.EMPTY_REPLY
                 }
                 if (traceSummary.memoryFailed) {
@@ -150,6 +155,7 @@ object DiagnosticNetworkRecorder {
                 val finalOutcome = when {
                     explicitLogicalFailure -> DiagnosticOutcome.FAILURE
                     isWarning -> DiagnosticOutcome.UNKNOWN
+                    intentionalNoReply -> DiagnosticOutcome.UNKNOWN
                     anomalies.contains(DiagnosticAnomaly.EMPTY_REPLY) -> DiagnosticOutcome.UNKNOWN
                     else -> DiagnosticOutcome.SUCCESS
                 }
@@ -157,12 +163,15 @@ object DiagnosticNetworkRecorder {
                     effectiveAuthState == DiagnosticAuthState.AUTH_REJECTED -> DiagnosticCategory.AUTH
                     anomalies.contains(DiagnosticAnomaly.MEMORY_RETRIEVAL_FAILED) -> DiagnosticCategory.MEMORY_CONTEXT
                     anomalies.isNotEmpty() -> DiagnosticCategory.REPLY_ANOMALY
+                    intentionalNoReply -> DiagnosticCategory.STAGE_PIPELINE
                     else -> DiagnosticCategory.NETWORK_HTTP
                 }
                 val effectiveStage = traceSummary.stage ?: defaultStage
                 val desc = analyzedOutcome?.serverMessage?.takeIf { it.isNotBlank() }
                     ?: analyzedOutcome?.reasonSummary?.takeIf { it.isNotBlank() }
-                    ?: if (finalOutcome == DiagnosticOutcome.SUCCESS) {
+                    ?: if (intentionalNoReply) {
+                        "أعاد الخادم استجابة صحيحة مع skip_reply؛ لم يُنشأ رد لإرساله"
+                    } else if (finalOutcome == DiagnosticOutcome.SUCCESS) {
                         "تم تنفيذ الطلب بنجاح (HTTP ${result.code})"
                     } else {
                         "أعاد الخادم فشلاً أو تحذيراً داخل HTTP ${result.code}"
@@ -312,14 +321,32 @@ object DiagnosticNetworkRecorder {
         )
     }
 
+    private fun isIntentionalNoReply(obj: JsonObject?): Boolean {
+        if (obj == null) return false
+        val data = obj["data"] as? JsonObject
+        return (obj["skip_reply"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (data?.get("skip_reply") as? JsonPrimitive)?.booleanOrNull == true
+    }
+
     private fun isReplyEmptyInJson(obj: JsonObject?): Boolean {
         if (obj == null) return false
-        val reply = (obj["reply"] as? JsonPrimitive)?.contentOrNull
-        val suggested = (obj["suggested_reply"] as? JsonPrimitive)?.contentOrNull
-        val products = obj["products"] as? JsonArray
-        val deferred = (obj["reply_deferred_to_orchestrator"] as? JsonPrimitive)?.booleanOrNull == true
-        if (deferred) return suggested.isNullOrBlank() && (products == null || products.isEmpty())
-        return reply != null && reply.isBlank() && (products == null || products.isEmpty())
+        val data = obj["data"] as? JsonObject
+        val reply = ((obj["reply"] ?: data?.get("reply")) as? JsonPrimitive)?.contentOrNull
+        val suggested = ((obj["suggested_reply"] ?: data?.get("suggested_reply")) as? JsonPrimitive)?.contentOrNull
+        val products = (obj["products"] as? JsonArray) ?: (data?.get("products") as? JsonArray)
+        val categoryCard = (obj["category_card"] as? JsonObject) ?: (data?.get("category_card") as? JsonObject)
+        val interactive = obj["whatsapp_interactive"] ?: data?.get("whatsapp_interactive")
+        val question = ((obj["question"] ?: data?.get("question")) as? JsonPrimitive)?.contentOrNull
+        val deferred = (obj["reply_deferred_to_orchestrator"] as? JsonPrimitive)?.booleanOrNull == true ||
+            (data?.get("reply_deferred_to_orchestrator") as? JsonPrimitive)?.booleanOrNull == true
+        val hasStructuredReply = (products != null && products.isNotEmpty()) ||
+            (categoryCard != null && categoryCard.isNotEmpty()) ||
+            (interactive != null && interactive !is JsonNull) ||
+            !question.isNullOrBlank()
+        if (deferred) {
+            return suggested.isNullOrBlank() && !hasStructuredReply
+        }
+        return reply.isNullOrBlank() && suggested.isNullOrBlank() && !hasStructuredReply
     }
 
     private fun parseJsonObjectOrNull(raw: String): JsonObject? {
