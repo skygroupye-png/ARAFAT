@@ -435,11 +435,17 @@ class SA_WhatsApp_Reply {
 
         $finish_complete = function( $payload, $status = 200 ) use ( &$lock_closed, $lock_id, $owner_token, $missing_id_header, $trace_id, &$trace_stage, &$trace_steps, &$memory_status, $orchestrator_mode ) {
             $lock_closed = true;
-            $trace_steps[] = 'reply_composed';
-            $trace_steps[] = 'response_sent';
-            $trace_stage = 'reply_composed';
             $reply_text = $orchestrator_mode ? (string) ( $payload['suggested_reply'] ?? $payload['reply'] ?? '' ) : (string) ( $payload['reply'] ?? '' );
-            $is_empty = '' === trim( $reply_text ) && empty( $payload['products'] );
+            $has_reply_payload = '' !== trim( $reply_text ) || ! empty( $payload['products'] ) ||
+                ! empty( $payload['category_card'] ) || ! empty( $payload['whatsapp_interactive'] ) ||
+                ! empty( $payload['question'] );
+            if ( $has_reply_payload ) {
+                $trace_steps[] = 'reply_composed';
+            }
+            // This step records completion of the REST response, not delivery to a chat client.
+            $trace_steps[] = 'response_sent';
+            $trace_stage = $has_reply_payload ? 'reply_composed' : 'reply_returned_to_app';
+            $is_empty = ! $has_reply_payload;
             $err_code = (string) ( $payload['error_code'] ?? '' );
             $payload['auth_status'] = 'accepted';
             $payload['diagnostic_trace'] = self::build_diag_trace( $trace_id, $trace_stage, $trace_steps, $err_code, $memory_status, false, $is_empty );
@@ -464,7 +470,11 @@ class SA_WhatsApp_Reply {
                     'auth_state'         => 'SERVER_ACCEPTED',
                     'stage'              => $trace_stage,
                     'error_code'         => $payload['diagnostic_trace']['error_code'],
-                    'short_description'  => $ok_flag ? 'تمت معالجة الطلب وإرجاع الرد بنجاح' : (string) ( $payload['error'] ?? 'فشل منطقي في معالجة الرد' ),
+                    'short_description'  => $ok_flag
+                        ? ( $is_empty
+                            ? ( ! empty( $payload['skip_reply'] ) ? 'اكتملت استجابة REST مع skip_reply مقصود' : 'اكتملت استجابة REST دون نص رد' )
+                            : 'تمت معالجة الطلب وإرجاع الرد بنجاح' )
+                        : (string) ( $payload['error'] ?? 'فشل منطقي في معالجة الرد' ),
                     'engine'             => $payload['diagnostic_trace']['engine'],
                     'fallback_triggered' => $payload['diagnostic_trace']['fallback_triggered'],
                     'outcome'            => $ok_flag ? ( $is_empty ? 'UNKNOWN' : 'SUCCESS' ) : 'FAILURE',

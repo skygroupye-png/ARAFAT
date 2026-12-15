@@ -969,10 +969,10 @@ class NotificationCoordinator internal constructor(
                 diagnosticLogger?.logTrace(
                     traceId = externalTraceId,
                     operationType = "external_reply_dispatch",
-                    stage = DiagnosticStage.STAGE_12_REPLY_DISPLAYED_TO_USER,
+                    stage = DiagnosticStage.STAGE_13_REPLY_DISPATCH_ACCEPTED,
                     outcome = DiagnosticOutcome.SUCCESS,
                     category = DiagnosticCategory.STAGE_PIPELINE,
-                    description = "تم إرسال الرد الخارجي للمستخدم عبر ${sendOutcome.deliveryMethod}",
+                    description = "قُبل بدء الإرسال عبر ${sendOutcome.deliveryMethod}؛ لا يتوفر تأكيد تسليم من هذه النتيجة",
                     isVerboseStep = true
                 )
                 recordOutgoingReplyByKey(

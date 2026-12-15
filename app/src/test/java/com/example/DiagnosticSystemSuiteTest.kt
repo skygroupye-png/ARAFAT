@@ -565,6 +565,57 @@ class DiagnosticSystemSuiteTest {
         assertTrue(DiagnosticAnomaly.HTTP_200_LOGICAL_FAILURE in rec.anomalies)
     }
 
+    @Test
+    fun `09b expected blank reply is anomalous but intentional skip_reply remains UNKNOWN without EMPTY_REPLY`() = runTest {
+        fun recordHttp(traceId: String, body: String) {
+            DiagnosticNetworkRecorder.recordHttpResult(
+                logger = diagnosticLogger,
+                traceId = traceId,
+                operationType = "sa_whatsapp_reply",
+                method = "POST",
+                rawUrl = "https://shop.example.com/wp-json/smart-advisor/v1/whatsapp/reply",
+                result = HttpTransport.Result.Success(body, 200, 15L),
+                defaultStage = DiagnosticStage.STAGE_11_REPLY_RETURNED_TO_APP,
+                expectReplyPayload = true
+            )
+        }
+
+        recordHttp("tr-empty-reply", """
+            {"ok":true,"reply":"","diagnostic_trace":{"empty_reply":true}}
+        """.trimIndent())
+        val unexpectedEmpty = diagnosticLogger.traceRecordsSnapshot().first { it.traceId == "tr-empty-reply" }
+        assertEquals(DiagnosticOutcome.UNKNOWN, unexpectedEmpty.outcome)
+        assertEquals(DiagnosticCategory.REPLY_ANOMALY, unexpectedEmpty.category)
+        assertTrue(DiagnosticAnomaly.EMPTY_REPLY in unexpectedEmpty.anomalies)
+
+        recordHttp("tr-empty-body", "")
+        val emptyBody = diagnosticLogger.traceRecordsSnapshot().first { it.traceId == "tr-empty-body" }
+        assertEquals(DiagnosticOutcome.UNKNOWN, emptyBody.outcome)
+        assertTrue(DiagnosticAnomaly.EMPTY_REPLY in emptyBody.anomalies)
+
+        recordHttp("tr-skip-reply", """
+            {"ok":true,"skip_reply":true,"reply":"","diagnostic_trace":{"empty_reply":true,"steps":["handoff_paused_silent"]}}
+        """.trimIndent())
+        val intentionalSkip = diagnosticLogger.traceRecordsSnapshot().first { it.traceId == "tr-skip-reply" }
+        assertEquals(DiagnosticOutcome.UNKNOWN, intentionalSkip.outcome)
+        assertEquals(DiagnosticCategory.STAGE_PIPELINE, intentionalSkip.category)
+        assertFalse(DiagnosticAnomaly.EMPTY_REPLY in intentionalSkip.anomalies)
+
+        recordHttp("tr-reply-present", """
+            {"ok":true,"reply":"أهلاً بك"}
+        """.trimIndent())
+        val validReply = diagnosticLogger.traceRecordsSnapshot().first { it.traceId == "tr-reply-present" }
+        assertEquals(DiagnosticOutcome.SUCCESS, validReply.outcome)
+        assertFalse(DiagnosticAnomaly.EMPTY_REPLY in validReply.anomalies)
+
+        recordHttp("tr-products-present", """
+            {"ok":true,"reply":"","products":[{"name":"منتج"}]}
+        """.trimIndent())
+        val validStructuredReply = diagnosticLogger.traceRecordsSnapshot().first { it.traceId == "tr-products-present" }
+        assertEquals(DiagnosticOutcome.SUCCESS, validStructuredReply.outcome)
+        assertFalse(DiagnosticAnomaly.EMPTY_REPLY in validStructuredReply.anomalies)
+    }
+
     // Scenario 10: Memory retrieval failure & Context lost
     @Test
     fun `10 memory retrieval failure and context lost record MEMORY_RETRIEVAL_FAILED and CONTEXT_LOST`() = runTest {

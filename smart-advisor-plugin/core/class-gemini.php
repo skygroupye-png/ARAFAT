@@ -436,9 +436,33 @@ class Core_Gemini {
         $data = json_decode( wp_remote_retrieve_body( $response ), true );
 
         if ( $code < 200 || $code >= 300 ) {
-            $type = self::classify_http_error( $code );
-            $msg  = $data['error']['message'] ?? "HTTP {$code}";
-            return new WP_Error( $type, self::redact_error_text( $msg ) );
+            $type           = self::classify_http_error( $code );
+            $provider_error = is_array( $data['error'] ?? null ) ? $data['error'] : [];
+            $safe_context   = [];
+            foreach ( [ 'type', 'code', 'param' ] as $field ) {
+                $raw_value = $provider_error[ $field ] ?? null;
+                if ( ! is_scalar( $raw_value ) ) {
+                    continue;
+                }
+                $value = trim( (string) $raw_value );
+                if ( '' !== $value && strlen( $value ) <= 48 &&
+                    preg_match( '/^[A-Za-z0-9_.-]+$/D', $value ) &&
+                    ! preg_match( '/^(?:sk-|AIza|Bearer|eyJ)/i', $value ) &&
+                    ! preg_match( '/\d{7,}/', $value ) &&
+                    ! preg_match( '/^[A-Za-z0-9]{24,}$/D', $value ) ) {
+                    $safe_context[ $field ] = $value;
+                }
+            }
+            $msg      = self::redact_error_text( $provider_error['message'] ?? "HTTP {$code}" );
+            $safe_msg = '' !== $msg ? $msg : "HTTP {$code}";
+            if ( ! empty( $safe_context ) ) {
+                $safe_msg .= ' [' . implode( ' ', array_map(
+                    static function( $field, $value ) { return $field . '=' . $value; },
+                    array_keys( $safe_context ),
+                    array_values( $safe_context )
+                ) ) . ']';
+            }
+            return new WP_Error( $type, $safe_msg, [ 'http_status' => $code, 'provider_error' => $safe_context ] );
         }
 
         $msg_obj    = $data['choices'][0]['message'] ?? [];

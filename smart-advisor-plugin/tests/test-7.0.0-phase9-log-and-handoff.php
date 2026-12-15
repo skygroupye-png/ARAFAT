@@ -13,6 +13,9 @@
 if ( ! defined( 'ABSPATH' ) ) {
     define( 'ABSPATH', dirname( __DIR__ ) . '/' );
 }
+if ( ! defined( 'MBA_SANDBOX_PATH' ) ) {
+    define( 'MBA_SANDBOX_PATH', dirname( __DIR__ ) . '/' );
+}
 if ( ! defined( 'AUTH_KEY' ) ) {
     define( 'AUTH_KEY', 'test-auth-key-smart-advisor-7.0.0' );
 }
@@ -176,6 +179,7 @@ if ( ! function_exists( 'is_wp_error' ) ) {
     function wp_salt( $s = 'auth' ) { return AUTH_KEY . '_' . $s; }
     function wp_timezone() { return new DateTimeZone( 'Asia/Riyadh' ); }
     function wp_parse_url( $url, $component = -1 ) { return parse_url( $url, $component ); }
+    function wp_remote_post( $url, $args = [] ) { return new WP_Error( 'http_request_failed', 'network unavailable in Phase 9 test' ); }
     function home_url( $path = '' ) { return 'https://www.777736225.com' . $path; }
     function rest_url( $path = '' ) { return 'https://www.777736225.com/wp-json/' . ltrim( $path, '/' ); }
     function admin_url( $path = '' ) { return 'https://www.777736225.com/wp-admin/' . ltrim( $path, '/' ); }
@@ -443,7 +447,7 @@ require_once ABSPATH . 'core/class-customer-service-settings.php';
 require_once ABSPATH . 'core/class-whatsapp-settings.php';
 require_once ABSPATH . 'core/class-security.php';
 require_once ABSPATH . 'core/class-gemini.php';
-require_once ABSPATH . 'services/class-diagnostic-logger.php';
+require_once ABSPATH . 'core/class-diagnostic-logger.php';
 require_once ABSPATH . 'services/class-conversation-analyzer.php';
 require_once ABSPATH . 'services/class-smart-search.php';
 require_once ABSPATH . 'services/class-taxonomy-tree-resolver.php';
