@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
+import com.example.engine.ExternalChatLauncher
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,6 +37,11 @@ class ContactsManager internal constructor(
         val name: String,
         val phone: String,
         val phoneHash: String = sha256(phone)
+    )
+
+    data class ResolvedContact(
+        val displayName: String,
+        val phoneNumber: String
     )
 
     private val _contacts = MutableStateFlow<List<Contact>>(emptyList())
@@ -100,7 +106,54 @@ class ContactsManager internal constructor(
         }
     }
 
+    fun resolveContactForLead(
+        senderName: String,
+        rawPhone: String = ""
+    ): ResolvedContact? {
+        if (!hasPermission()) return null
+        val all = _contacts.value.ifEmpty { getAllContacts() }
+        if (all.isEmpty()) return null
+
+        val targetDigits = ExternalChatLauncher.toAsciiDigits(rawPhone)
+            .filter { it.isDigit() }
+        if (targetDigits.length >= 7) {
+            val suffix = targetDigits.takeLast(9)
+            val phoneMatch = all.firstOrNull { contact ->
+                val cDigits = ExternalChatLauncher.toAsciiDigits(contact.phone).filter { it.isDigit() }
+                cDigits.length >= 7 && (cDigits == targetDigits || cDigits.endsWith(suffix) || targetDigits.endsWith(cDigits.takeLast(9)))
+            }
+            if (phoneMatch != null) {
+                return ResolvedContact(
+                    displayName = phoneMatch.name,
+                    phoneNumber = phoneMatch.phone.ifBlank { rawPhone }
+                )
+            }
+        }
+
+        val cleanSender = normalizeName(senderName)
+        if (cleanSender.isNotEmpty() && !cleanSender.all { it.isDigit() || it == '+' || it == ' ' }) {
+            val exactNameMatches = all.filter { normalizeName(it.name) == cleanSender }
+            if (exactNameMatches.isNotEmpty()) {
+                val distinctPhones = exactNameMatches
+                    .map { ExternalChatLauncher.toAsciiDigits(it.phone).filter { ch -> ch.isDigit() }.takeLast(9) }
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                val chosen = exactNameMatches.first()
+                return ResolvedContact(
+                    displayName = chosen.name,
+                    phoneNumber = if (distinctPhones.size <= 1) chosen.phone else ""
+                )
+            }
+        }
+        return null
+    }
+
     companion object {
+        private val NAME_BIDI_REGEX = Regex("[\u200E\u200F\u202A-\u202E\u2066-\u2069\uFEFF]")
+
+        private fun normalizeName(raw: String): String =
+            raw.replace(NAME_BIDI_REGEX, "").trim().replace(Regex("\\s+"), " ").lowercase()
+
         fun sha256(input: String): String {
             val normalized = input.trim().replace(Regex("""[\s\-()]"""), "")
             val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray())

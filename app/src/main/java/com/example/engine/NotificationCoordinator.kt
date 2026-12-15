@@ -39,7 +39,12 @@ data class NotificationPayload(
     val contentIntent: PendingIntent? = null,
     val directSendInvoker: ((Notification.Action, String) -> Unit)? = null,
     val contentSendInvoker: ((PendingIntent) -> Unit)? = null,
-    val messageTimestampMs: Long = 0L
+    val messageTimestampMs: Long = 0L,
+    val telegramUsername: String = "",
+    val telegramUserId: String = "",
+    val telegramChatId: String = "",
+    val whatsappJid: String = "",
+    val subText: String = ""
 )
 
 data class CoordinatorResult(
@@ -68,7 +73,8 @@ class NotificationCoordinator internal constructor(
     private val diagnosticLogger: SafeDiagnosticLogger? = null,
     private val humanHandoffPauseManager: HumanHandoffPauseManager? = null,
     private val humanManualReplyPauseManager: HumanManualReplyPauseManager? = null,
-    private val inboundMessageCoalescer: InboundMessageCoalescer? = null
+    private val inboundMessageCoalescer: InboundMessageCoalescer? = null,
+    private val potentialCustomerTracker: PotentialCustomerTracker? = null
 ) {
     @Inject
     constructor(
@@ -87,7 +93,8 @@ class NotificationCoordinator internal constructor(
         diagnosticLogger: SafeDiagnosticLogger,
         humanHandoffPauseManager: HumanHandoffPauseManager,
         humanManualReplyPauseManager: HumanManualReplyPauseManager,
-        inboundMessageCoalescer: InboundMessageCoalescer
+        inboundMessageCoalescer: InboundMessageCoalescer,
+        potentialCustomerTracker: PotentialCustomerTracker
     ) : this(
         autoReplyEngine = autoReplyEngine,
         replyDispatcher = replyDispatcher,
@@ -106,7 +113,8 @@ class NotificationCoordinator internal constructor(
         diagnosticLogger = diagnosticLogger,
         humanHandoffPauseManager = humanHandoffPauseManager,
         humanManualReplyPauseManager = humanManualReplyPauseManager,
-        inboundMessageCoalescer = inboundMessageCoalescer
+        inboundMessageCoalescer = inboundMessageCoalescer,
+        potentialCustomerTracker = potentialCustomerTracker
     )
 
     internal constructor(
@@ -278,6 +286,31 @@ class NotificationCoordinator internal constructor(
             (serverConfig?.effectiveWebhookMode() == WebhookMode.STANDALONE_FALLBACK)
         val saStandaloneEligible = saEnabled && !aiEnabled
 
+        val isSystemNotif = isNonReplyableSystemNotification(payload.senderName, payload.messageText)
+        val normalizedIncoming = normalizeForComparison(payload.messageText)
+        val isEcho = if (!isSystemNotif) {
+            conversationGuardState.isRecentEcho(
+                convKey = convKey,
+                legacyConvKey = legacyConvKey,
+                normalizedIncoming = normalizedIncoming,
+                nowMs = now,
+                windowMs = ECHO_WINDOW_MS,
+                fetchLatestFromDb = { key -> repository.getLatestSentReplyForConversation(key) }
+            )
+        } else {
+            false
+        }
+
+        if (!payload.isGroup && !isSystemNotif && !isEcho) {
+            runCatching {
+                potentialCustomerTracker?.trackIfPotentialCustomer(
+                    payload = payload,
+                    msgKey = msgKey,
+                    timestampMs = payload.messageTimestampMs.takeIf { it > 0L } ?: now
+                )
+            }
+        }
+
         // 1. Any path enabled? (No reservation, no token)
         val localActive = (settings.isAutoReplyEnabled || settings.isDrivingModeEnabled || aiEnabled) &&
             (payload.packageName in settings.enabledPackages)
@@ -290,19 +323,10 @@ class NotificationCoordinator internal constructor(
         }
 
         // 2. Echo, System, Reaction, OTP, Pure Media & Summary check (No reservation, no token; L1 RAM + Room persisted)
-        val normalizedIncoming = normalizeForComparison(payload.messageText)
-        if (isNonReplyableSystemNotification(payload.senderName, payload.messageText)) {
+        if (isSystemNotif) {
             recordSkip(payload, msgKey, convKey, MessageQueueWorker.STATUS_SKIPPED_SELF, "تجاهل إشعار نظام أو وسائط أو رمز تحقق", now)
             return CoordinatorResult(msgKey, MessageQueueWorker.STATUS_SKIPPED_SELF)
         }
-        val isEcho = conversationGuardState.isRecentEcho(
-            convKey = convKey,
-            legacyConvKey = legacyConvKey,
-            normalizedIncoming = normalizedIncoming,
-            nowMs = now,
-            windowMs = ECHO_WINDOW_MS,
-            fetchLatestFromDb = { key -> repository.getLatestSentReplyForConversation(key) }
-        )
         if (isEcho) {
             diagnosticLogger?.logTrace(
                 traceId = DiagnosticTraceContext.newTraceId(),

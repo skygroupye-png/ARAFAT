@@ -10,6 +10,7 @@ import com.example.data.local.dao.DedupKeyDao
 import com.example.data.local.dao.FollowUpDao
 import com.example.data.local.dao.MemoryOutboxDao
 import com.example.data.local.dao.MenuReplyDao
+import com.example.data.local.dao.PotentialCustomerDao
 import com.example.data.local.dao.ReplyLogDao
 import com.example.data.local.dao.ReplyRuleDao
 import com.example.data.local.dao.ReplyTemplateDao
@@ -50,7 +51,8 @@ object AppModule {
                 AutoMateDatabase.MIGRATION_5_6,
                 AutoMateDatabase.MIGRATION_6_7,
                 AutoMateDatabase.MIGRATION_7_8,
-                AutoMateDatabase.MIGRATION_8_9
+                AutoMateDatabase.MIGRATION_8_9,
+                AutoMateDatabase.MIGRATION_9_10
             )
             .build()
     }
@@ -86,6 +88,10 @@ object AppModule {
     @Provides
     fun provideMemoryOutboxDao(db: AutoMateDatabase): MemoryOutboxDao =
         db.memoryOutboxDao()
+
+    @Provides
+    fun providePotentialCustomerDao(db: AutoMateDatabase): PotentialCustomerDao =
+        db.potentialCustomerDao()
 
     @Provides
     @Singleton

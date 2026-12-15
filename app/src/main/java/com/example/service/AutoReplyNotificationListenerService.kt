@@ -14,6 +14,7 @@ import com.example.engine.NotificationCoordinator
 import com.example.engine.NotificationEventClassifier
 import com.example.engine.NotificationFilterAction
 import com.example.engine.NotificationMessageExtractor
+import com.example.engine.NotificationMetadataExtractor
 import com.example.engine.NotificationPayload
 import com.example.engine.PendingReplyCoordinator
 import com.example.engine.ReplyDispatcher
@@ -169,6 +170,11 @@ class AutoReplyNotificationListenerService : NotificationListenerService() {
         val replyAction = notification.actions?.firstOrNull { action ->
             action.remoteInputs?.isNotEmpty() == true
         }
+        val channelMeta = NotificationMetadataExtractor.extract(
+            sbn = sbn,
+            rawTitle = rawTitle
+        )
+        val extractedPhone = channelMeta.phoneNumber.ifBlank { extractPhoneIfPresent(rawTitle) }
 
         val payload = NotificationPayload(
             packageName = pkg,
@@ -177,12 +183,17 @@ class AutoReplyNotificationListenerService : NotificationListenerService() {
             senderName = senderName,
             rawTitle = rawTitle,
             messageText = messageText,
-            phone = extractPhoneIfPresent(rawTitle),
+            phone = extractedPhone,
             groupName = conversationTitle,
             isGroup = isGroup,
             replyAction = replyAction,
             contentIntent = notification.contentIntent,
-            messageTimestampMs = extracted.messageTimestampMs
+            messageTimestampMs = extracted.messageTimestampMs,
+            telegramUsername = channelMeta.telegramUsername,
+            telegramUserId = channelMeta.telegramUserId,
+            telegramChatId = channelMeta.telegramChatId,
+            whatsappJid = channelMeta.whatsappJid,
+            subText = channelMeta.subText
         )
 
         inboundMessageCoalescer.submit(payload) { coalescedPayload ->

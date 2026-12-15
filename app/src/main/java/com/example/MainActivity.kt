@@ -74,6 +74,8 @@ import com.example.ui.navigation.FollowUpRoute
 import com.example.ui.navigation.HomeRoute
 import com.example.ui.navigation.LogsRoute
 import com.example.ui.navigation.MenuReplyRoute
+import com.example.ui.navigation.PotentialCustomersRoute
+import com.example.ui.navigation.PurchaseIntentKeywordsRoute
 import com.example.ui.navigation.ReplyTemplatesRoute
 import com.example.ui.navigation.RulesRoute
 import com.example.ui.navigation.SaSettingsRoute
@@ -91,6 +93,8 @@ import com.example.ui.screens.FollowUpScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LogsScreen
 import com.example.ui.screens.MenuReplyScreen
+import com.example.ui.screens.PotentialCustomersScreen
+import com.example.ui.screens.PurchaseIntentKeywordsScreen
 import com.example.ui.screens.ReplyTemplatesScreen
 import com.example.ui.screens.RulesScreen
 import com.example.ui.screens.SaSettingsScreen
@@ -238,7 +242,9 @@ fun AutoMateRootApp(
         currentDestination?.hasRoute(FollowUpRoute::class) == true ||
         currentDestination?.hasRoute(ReplyTemplatesRoute::class) == true ||
         currentDestination?.hasRoute(TestReplyRoute::class) == true ||
-        currentDestination?.hasRoute(DiagnosticsRoute::class) == true
+        currentDestination?.hasRoute(DiagnosticsRoute::class) == true ||
+        currentDestination?.hasRoute(PotentialCustomersRoute::class) == true ||
+        currentDestination?.hasRoute(PurchaseIntentKeywordsRoute::class) == true
 
     fun navigateTopLevel(route: Any) {
         navController.navigate(route) {
@@ -338,7 +344,8 @@ fun AutoMateRootApp(
                             onNavigateToStatistics = { navController.navigate(StatisticsRoute) },
                             onNavigateToDashboard = { navigateTopLevel(DashboardRoute) },
                             onNavigateToTestReply = { navController.navigate(TestReplyRoute()) },
-                            onNotifyMessage = viewModel::notifyStatus
+                            onNotifyMessage = viewModel::notifyStatus,
+                            onNavigateToPotentialCustomers = { navController.navigate(PotentialCustomersRoute) }
                         )
                     }
 
@@ -384,7 +391,8 @@ fun AutoMateRootApp(
                             onNavigateToTestReply = { navController.navigate(TestReplyRoute()) },
                             onNavigateToLogs = { navController.navigate(LogsRoute) },
                             onNavigateToStatistics = { navController.navigate(StatisticsRoute) },
-                            onNavigateToDashboard = { navigateTopLevel(DashboardRoute) }
+                            onNavigateToDashboard = { navigateTopLevel(DashboardRoute) },
+                            onNavigateToPotentialCustomers = { navController.navigate(PotentialCustomersRoute) }
                         )
                     }
 
@@ -505,6 +513,19 @@ fun AutoMateRootApp(
 
                     composable<DiagnosticsRoute> {
                         DiagnosticsScreen(
+                            onBack = { navController.popBackStack() }
+                        )
+                    }
+
+                    composable<PotentialCustomersRoute> {
+                        PotentialCustomersScreen(
+                            onBack = { navController.popBackStack() },
+                            onNavigateToKeywords = { navController.navigate(PurchaseIntentKeywordsRoute) }
+                        )
+                    }
+
+                    composable<PurchaseIntentKeywordsRoute> {
+                        PurchaseIntentKeywordsScreen(
                             onBack = { navController.popBackStack() }
                         )
                     }

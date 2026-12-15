@@ -96,7 +96,8 @@ class RoomMigration7To8Test {
         )
             .addMigrations(
                 AutoMateDatabase.MIGRATION_7_8,
-                AutoMateDatabase.MIGRATION_8_9
+                AutoMateDatabase.MIGRATION_8_9,
+                AutoMateDatabase.MIGRATION_9_10
             )
             .allowMainThreadQueries()
             .build()

@@ -145,7 +145,12 @@ class InboundMessageCoalescer internal constructor(
             contentSendInvoker = newest.contentSendInvoker ?: previous.contentSendInvoker,
             phone = newest.phone.ifBlank { previous.phone },
             groupName = newest.groupName ?: previous.groupName,
-            messageTimestampMs = maxOf(previous.messageTimestampMs, newest.messageTimestampMs)
+            messageTimestampMs = maxOf(previous.messageTimestampMs, newest.messageTimestampMs),
+            telegramUsername = newest.telegramUsername.ifBlank { previous.telegramUsername },
+            telegramUserId = newest.telegramUserId.ifBlank { previous.telegramUserId },
+            telegramChatId = newest.telegramChatId.ifBlank { previous.telegramChatId },
+            whatsappJid = newest.whatsappJid.ifBlank { previous.whatsappJid },
+            subText = newest.subText.ifBlank { previous.subText }
         )
     }
 

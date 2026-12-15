@@ -100,7 +100,10 @@ class RoomMigration8To9Test {
             AutoMateDatabase::class.java,
             dbFile.absolutePath
         )
-            .addMigrations(AutoMateDatabase.MIGRATION_8_9)
+            .addMigrations(
+                AutoMateDatabase.MIGRATION_8_9,
+                AutoMateDatabase.MIGRATION_9_10
+            )
             .allowMainThreadQueries()
             .build()
 

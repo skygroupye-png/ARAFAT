@@ -53,3 +53,8 @@ data object ReplyTemplatesRoute
 @Serializable
 data object DiagnosticsRoute
 
+@Serializable
+data object PotentialCustomersRoute
+
+@Serializable
+data object PurchaseIntentKeywordsRoute

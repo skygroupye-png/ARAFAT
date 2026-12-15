@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
@@ -98,7 +99,8 @@ fun ToolsAndMemoryScreen(
     onNavigateToDashboard: () -> Unit = {},
     modifier: Modifier = Modifier,
     aiViewModel: AISettingsViewModel = hiltViewModel(),
-    saViewModel: SaSettingsViewModel = hiltViewModel()
+    saViewModel: SaSettingsViewModel = hiltViewModel(),
+    onNavigateToPotentialCustomers: () -> Unit = {}
 ) {
     val aiState by aiViewModel.uiState.collectAsStateWithLifecycle()
     val saBaseUrl by saViewModel.baseUrl.collectAsStateWithLifecycle()
@@ -537,6 +539,13 @@ fun ToolsAndMemoryScreen(
                                 subtitle = "رسوم بيانية تفاعلية لعدد الردود التلقائية حسب اليوم والأسبوع والشهر",
                                 onClick = onNavigateToDashboard,
                                 testTag = "tools_nav_dashboard_card"
+                            )
+                            ToolsNavigationCard(
+                                icon = Icons.Filled.PersonSearch,
+                                title = "العملاء المحتملون (Potential Customers)",
+                                subtitle = "تصنيف نية الشراء في واتساب وتيليجرام وفتح المحادثة الأصلية مباشرة",
+                                onClick = onNavigateToPotentialCustomers,
+                                testTag = "tools_nav_potential_customers_card"
                             )
                             ToolsNavigationCard(
                                 icon = Icons.Filled.Analytics,

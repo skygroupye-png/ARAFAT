@@ -11,6 +11,7 @@ import com.example.data.local.dao.DedupKeyDao
 import com.example.data.local.dao.FollowUpDao
 import com.example.data.local.dao.MemoryOutboxDao
 import com.example.data.local.dao.MenuReplyDao
+import com.example.data.local.dao.PotentialCustomerDao
 import com.example.data.local.dao.ReplyLogDao
 import com.example.data.local.dao.ReplyRuleDao
 import com.example.data.local.dao.ReplyTemplateDao
@@ -21,6 +22,7 @@ import com.example.data.local.entity.DedupKeyEntity
 import com.example.data.local.entity.FollowUpEntity
 import com.example.data.local.entity.MemoryOutboxEntity
 import com.example.data.local.entity.MenuReplyEntity
+import com.example.data.local.entity.PotentialCustomerEntity
 import com.example.data.local.entity.ReplyLogEntity
 import com.example.data.local.entity.ReplyRuleEntity
 import com.example.data.local.entity.ReplyTemplateEntity
@@ -37,9 +39,10 @@ import com.example.data.local.entity.ServerConfigEntity
         DedupKeyEntity::class,
         ConversationContextEntity::class,
         MemoryOutboxEntity::class,
-        ReplyTemplateEntity::class
+        ReplyTemplateEntity::class,
+        PotentialCustomerEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 @TypeConverters(AutoMateTypeConverters::class, ServerConverters::class)
@@ -54,6 +57,7 @@ abstract class AutoMateDatabase : RoomDatabase() {
     abstract fun dedupKeyDao(): DedupKeyDao
     abstract fun conversationContextDao(): ConversationContextDao
     abstract fun memoryOutboxDao(): MemoryOutboxDao
+    abstract fun potentialCustomerDao(): PotentialCustomerDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -243,6 +247,49 @@ abstract class AutoMateDatabase : RoomDatabase() {
                 )
                 db.execSQL(
                     "ALTER TABLE `server_config` ADD COLUMN `toolMaxResponseChars` INTEGER NOT NULL DEFAULT 2000"
+                )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `potential_customers` (
+                        `leadKey` TEXT NOT NULL,
+                        `channel` TEXT NOT NULL,
+                        `packageName` TEXT NOT NULL,
+                        `contactName` TEXT NOT NULL,
+                        `rawSenderName` TEXT NOT NULL,
+                        `phoneNumber` TEXT NOT NULL,
+                        `telegramUserId` TEXT NOT NULL,
+                        `telegramUsername` TEXT NOT NULL,
+                        `telegramChatId` TEXT NOT NULL,
+                        `whatsappJid` TEXT NOT NULL,
+                        `conversationKey` TEXT NOT NULL,
+                        `lastIntentMessage` TEXT NOT NULL,
+                        `lastMessageTimestamp` INTEGER NOT NULL,
+                        `lastMsgKey` TEXT NOT NULL,
+                        `lastNormalizedMessage` TEXT NOT NULL,
+                        `matchedKeywordsJson` TEXT NOT NULL,
+                        `classificationReason` TEXT NOT NULL,
+                        `intentCategory` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `messageCount` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`leadKey`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_potential_customers_channel` ON `potential_customers` (`channel`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_potential_customers_lastMessageTimestamp` ON `potential_customers` (`lastMessageTimestamp`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_potential_customers_status` ON `potential_customers` (`status`)"
                 )
             }
         }
