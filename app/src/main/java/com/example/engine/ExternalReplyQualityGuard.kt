@@ -42,6 +42,13 @@ object ExternalReplyQualityGuard {
         val repairReason: String = ""
     )
 
+    data class ExternalPayloadInspection(
+        val isValid: Boolean = true,
+        val anomalyReason: String = "",
+        val warnings: List<String> = emptyList(),
+        val suppressUncategorizedCategoryCard: Boolean = false
+    )
+
     private val DIACRITICS_AND_TATWEEL = Regex("[\u064B-\u065F\u0670\u0640]")
     private val NON_WORD_AR_EN = Regex("""[^\p{L}\p{N}\s]+""")
     private val URL_REGEX = Regex("""https?://[^\s)\]>]+""", RegexOption.IGNORE_CASE)
@@ -555,35 +562,33 @@ object ExternalReplyQualityGuard {
             norm.contains("الرابط للحصول")
     }
 
-    fun guardExternalPayload(
+    fun inspectExternalPayload(
         userMessage: String,
         activeProduct: String,
-        followUpKind: FollowUpKind,
         rawReplyText: String,
         parsedPayload: SmartAdvisorResponseParser.ParsedPayload?
-    ): ExternalPayloadEvaluation {
+    ): ExternalPayloadInspection {
         val cleanReply = rawReplyText.trim()
         val subject = activeProduct.trim().ifBlank { extractCleanProductCandidate(userMessage) }
         val catName = parsedPayload?.categoryName.orEmpty()
         val catPath = parsedPayload?.categoryPath.orEmpty()
         val catUrl = parsedPayload?.categoryUrl ?: parsedPayload?.categoryCard?.url
+        val warnings = mutableListOf<String>()
+        var primaryReason = ""
+        var suppressUncategorized = false
 
-        // 1. Block "لا يوجد تصنيف" / without-dashtabandi / uncategorized
+        // 1. Flag "لا يوجد تصنيف" / without-dashtabandi / uncategorized
         if (isUncategorizedTextOrUrl(cleanReply) ||
             isUncategorizedTextOrUrl(catName) ||
             isUncategorizedTextOrUrl(catUrl) ||
             isUncategorizedTextOrUrl(parsedPayload?.categoryCard?.title)
         ) {
-            val fallback = buildUnavailableFallback(subject, followUpKind)
-            return ExternalPayloadEvaluation(
-                replyText = fallback,
-                suppressedProductCard = true,
-                suppressedCategoryCard = true,
-                repairReason = "blocked_uncategorized_category"
-            )
+            warnings += "blocked_uncategorized_category"
+            if (primaryReason.isEmpty()) primaryReason = "blocked_uncategorized_category"
+            suppressUncategorized = true
         }
 
-        // 2. Block soap -> soap-dishes / hardware kitchen mismatch
+        // 2. Flag soap -> soap-dishes / hardware kitchen mismatch
         if (isSoapVsDishMismatch(
                 userQuery = "$userMessage $subject",
                 replyText = cleanReply,
@@ -592,44 +597,27 @@ object ExternalReplyQualityGuard {
                 categoryPath = catPath
             )
         ) {
-            val fallback = if (subject.isNotBlank()) {
-                "عذراً، لم نعثر على «$subject» متوفراً ضمن منتجات الصابون والعناية بالبشرة حالياً في المتجر. يمكنك ذكر نوع آخر من الصابون أو سيتحقق فريق المتجر من توفره لك قريباً."
-            } else {
-                "عذراً، لم نعثر على الصابون المطلوب متوفراً حالياً في قسم العناية بالبشرة. سيتحقق فريق المتجر من توفره ويرد عليك قريباً."
-            }
-            return ExternalPayloadEvaluation(
-                replyText = fallback,
-                suppressedProductCard = true,
-                suppressedCategoryCard = true,
-                repairReason = "blocked_soap_dish_mismatch"
-            )
+            warnings += "blocked_soap_dish_mismatch"
+            if (primaryReason.isEmpty()) primaryReason = "blocked_soap_dish_mismatch"
         }
 
-        // 2b. Protect currency questions from false "(الأحدث)" / missing-product responses
+        // 2b. Flag currency question anomalies
         if (isCurrencyQuestion(userMessage) &&
             (cleanReply.contains("(الأحدث)") || cleanReply.contains("لم نعثر على") || SEARCH_HEADER_REGEX.containsMatchIn(cleanReply))
         ) {
-            return ExternalPayloadEvaluation(
-                replyText = "للتأكد من العملة المعتمدة في التسعير (جديد أو قديم) لهذا الطلب، يرجى انتظار تأكيد فريق المتجر وسيرد عليك بالتفاصيل الصحيحة في أقرب وقت 🙏",
-                suppressedProductCard = true,
-                suppressedCategoryCard = true,
-                repairReason = "repaired_currency_question_reply"
-            )
+            warnings += "repaired_currency_question_reply"
+            if (primaryReason.isEmpty()) primaryReason = "repaired_currency_question_reply"
         }
 
-        // 2c. Protect return/exchange questions from false "لم نعثر على «...»" missing-product leaks
+        // 2c. Flag return/exchange policy missing-product leaks
         if (isReturnPolicyQuestion(userMessage) &&
             (cleanReply.contains("لم نعثر على") || SEARCH_HEADER_REGEX.containsMatchIn(cleanReply))
         ) {
-            return ExternalPayloadEvaluation(
-                replyText = "بخصوص سياسة الاسترجاع والاستبدال، سيتحقق فريق المتجر من طلبك ويوضح لك كافة الشروط والتفاصيل المناسبة في أقرب وقت 🙏",
-                suppressedProductCard = true,
-                suppressedCategoryCard = true,
-                repairReason = "repaired_return_policy_reply"
-            )
+            warnings += "repaired_return_policy_reply"
+            if (primaryReason.isEmpty()) primaryReason = "repaired_return_policy_reply"
         }
 
-        // 3. Block irrelevant "بحثنا لك عن «...»" search results when items don't match requested product
+        // 3. Flag irrelevant "بحثنا لك عن «...»" search results when items don't match requested product
         val searchHeaderMatch = SEARCH_HEADER_REGEX.find(cleanReply)
         if (searchHeaderMatch != null) {
             val echoedQuery = searchHeaderMatch.groupValues[1]
@@ -653,36 +641,97 @@ object ExternalReplyQualityGuard {
                 }
 
             if (echoedTokens.isEmpty() || queryTokens.isEmpty() || !hasMeaningfulOverlap) {
-                val fallback = buildUnavailableFallback(subject, followUpKind)
-                return ExternalPayloadEvaluation(
+                warnings += "blocked_irrelevant_search_results"
+                if (primaryReason.isEmpty()) primaryReason = "blocked_irrelevant_search_results"
+            }
+        }
+
+        // 4. Flag broken "زيارة الرابط" claim without any URL in message
+        if (hasBrokenVisitLinkPromise(cleanReply)) {
+            warnings += "fixed_missing_url_claim"
+            if (primaryReason.isEmpty()) primaryReason = "fixed_missing_url_claim"
+        }
+
+        return ExternalPayloadInspection(
+            isValid = warnings.isEmpty(),
+            anomalyReason = primaryReason,
+            warnings = warnings,
+            suppressUncategorizedCategoryCard = suppressUncategorized
+        )
+    }
+
+    fun guardExternalPayload(
+        userMessage: String,
+        activeProduct: String,
+        followUpKind: FollowUpKind,
+        rawReplyText: String,
+        parsedPayload: SmartAdvisorResponseParser.ParsedPayload?
+    ): ExternalPayloadEvaluation {
+        val cleanReply = rawReplyText.trim()
+        val subject = activeProduct.trim().ifBlank { extractCleanProductCandidate(userMessage) }
+        val inspection = inspectExternalPayload(
+            userMessage = userMessage,
+            activeProduct = activeProduct,
+            rawReplyText = cleanReply,
+            parsedPayload = parsedPayload
+        )
+        return when (inspection.anomalyReason) {
+            "blocked_uncategorized_category" -> ExternalPayloadEvaluation(
+                replyText = buildUnavailableFallback(subject, followUpKind),
+                suppressedProductCard = true,
+                suppressedCategoryCard = true,
+                repairReason = "blocked_uncategorized_category"
+            )
+            "blocked_soap_dish_mismatch" -> {
+                val fallback = if (subject.isNotBlank()) {
+                    "عذراً، لم نعثر على «$subject» متوفراً ضمن منتجات الصابون والعناية بالبشرة حالياً في المتجر. يمكنك ذكر نوع آخر من الصابون أو سيتحقق فريق المتجر من توفره لك قريباً."
+                } else {
+                    "عذراً، لم نعثر على الصابون المطلوب متوفراً حالياً في قسم العناية بالبشرة. سيتحقق فريق المتجر من توفره ويرد عليك قريباً."
+                }
+                ExternalPayloadEvaluation(
                     replyText = fallback,
                     suppressedProductCard = true,
                     suppressedCategoryCard = true,
-                    repairReason = "blocked_irrelevant_search_results"
+                    repairReason = "blocked_soap_dish_mismatch"
                 )
             }
-        }
-
-        // 4. Fix broken "زيارة الرابط" claim without any URL in message
-        if (hasBrokenVisitLinkPromise(cleanReply)) {
-            val safeSubject = sanitizeQuotedSubject(subject)
-            val repaired = when {
-                followUpKind == FollowUpKind.IMAGE_FOLLOWUP && safeSubject.isNotBlank() ->
-                    "عذراً، لا تتوفر لدينا صورة أو صفحة مفعّلة للمنتج «$safeSubject» حالياً، وسيتواصل معك فريق المتجر لتزويدك بالصورة والتفاصيل قريباً."
-                safeSubject.isNotBlank() ->
-                    "عذراً، لا تتوفر صورة للمنتج «$safeSubject» حالياً في نظام الرد الآلي، وسيتواصل معك فريق المتجر لتزويدك بالتفاصيل."
-                else ->
-                    "عذراً، لا أستطيع إرسال الصور حالياً ولا يتوفر رابط مباشر للمنتج، وسيتواصل معك فريق المتجر لتزويدك بالتفاصيل."
-            }
-            return ExternalPayloadEvaluation(
-                replyText = repaired,
+            "repaired_currency_question_reply" -> ExternalPayloadEvaluation(
+                replyText = "للتأكد من العملة المعتمدة في التسعير (جديد أو قديم) لهذا الطلب، يرجى انتظار تأكيد فريق المتجر وسيرد عليك بالتفاصيل الصحيحة في أقرب وقت 🙏",
                 suppressedProductCard = true,
-                suppressedCategoryCard = false,
-                repairReason = "fixed_missing_url_claim"
+                suppressedCategoryCard = true,
+                repairReason = "repaired_currency_question_reply"
             )
+            "repaired_return_policy_reply" -> ExternalPayloadEvaluation(
+                replyText = "بخصوص سياسة الاسترجاع والاستبدال، سيتحقق فريق المتجر من طلبك ويوضح لك كافة الشروط والتفاصيل المناسبة في أقرب وقت 🙏",
+                suppressedProductCard = true,
+                suppressedCategoryCard = true,
+                repairReason = "repaired_return_policy_reply"
+            )
+            "blocked_irrelevant_search_results" -> ExternalPayloadEvaluation(
+                replyText = buildUnavailableFallback(subject, followUpKind),
+                suppressedProductCard = true,
+                suppressedCategoryCard = true,
+                repairReason = "blocked_irrelevant_search_results"
+            )
+            "fixed_missing_url_claim" -> {
+                val safeSubject = sanitizeQuotedSubject(subject)
+                val repaired = when {
+                    followUpKind == FollowUpKind.IMAGE_FOLLOWUP && safeSubject.isNotBlank() ->
+                        "عذراً، لا تتوفر لدينا صورة أو صفحة مفعّلة للمنتج «$safeSubject» حالياً، وسيتواصل معك فريق المتجر لتزويدك بالصورة والتفاصيل قريباً."
+                    safeSubject.isNotBlank() ->
+                        "عذراً، لا تتوفر صورة للمنتج «$safeSubject» حالياً في نظام الرد الآلي، وسيتواصل معك فريق المتجر لتزويدك بالتفاصيل."
+                    else ->
+                        "عذراً، لا أستطيع إرسال الصور حالياً ولا يتوفر رابط مباشر للمنتج، وسيتواصل معك فريق المتجر لتزويدك بالتفاصيل."
+                }
+                ExternalPayloadEvaluation(
+                    replyText = repaired,
+                    suppressedProductCard = true,
+                    suppressedCategoryCard = false,
+                    repairReason = "fixed_missing_url_claim"
+                )
+            }
+            else -> ExternalPayloadEvaluation(replyText = cleanReply)
         }
-
-        return ExternalPayloadEvaluation(replyText = cleanReply)
     }
 
     private fun sanitizeQuotedSubject(subject: String): String {

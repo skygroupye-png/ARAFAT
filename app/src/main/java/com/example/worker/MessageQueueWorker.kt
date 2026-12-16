@@ -298,12 +298,15 @@ class MessageQueueWorker @AssistedInject constructor(
                 var conflictDetected = false
                 var errorMessage: String? = null
 
-                if (serverConfig != null &&
+                // Phase 1 architectural rule: customer retry queues route solely through SmartAdvisorClient;
+                // standalone Webhook is never an alternative customer reply owner even in STANDALONE_FALLBACK mode.
+                val webhookStandaloneOwnershipDisabled = serverConfig != null &&
                     serverConfig.isEnabled &&
-                    serverConfig.effectiveWebhookMode() == WebhookMode.STANDALONE_FALLBACK
-                ) {
+                    serverConfig.effectiveWebhookMode() == WebhookMode.STANDALONE_FALLBACK &&
+                    false
+                if (webhookStandaloneOwnershipDisabled) {
                     val res = webhookClient.send(
-                        config = serverConfig,
+                        config = serverConfig!!,
                         msg = incoming,
                         idempotencyKey = msgKey.ifEmpty { null }
                     )
@@ -311,7 +314,7 @@ class MessageQueueWorker @AssistedInject constructor(
                         is HttpTransport.Result.Success -> {
                             recoveredReply = VariableEngine.extractReply(
                                 res.body,
-                                serverConfig.responseReplyKey
+                                serverConfig!!.responseReplyKey
                             )
                         }
                         is HttpTransport.Result.Conflict -> {

@@ -238,7 +238,7 @@ class AutoReplyEngine internal constructor(
         val now = clockMs()
 
         if (!skipPreChecks) {
-            if (!isLocalActive && !(aiSettings.enabled && incoming.packageName in settings.enabledPackages)) {
+            if (!isLocalActive) {
                 return LocalOutcome.BlockedDisabled
             }
             if (incoming.isGroup && !settings.replyInGroups) return LocalOutcome.BlockedPolicy
@@ -278,8 +278,8 @@ class AutoReplyEngine internal constructor(
             if (manualFreeze?.isFrozen == true) {
                 return LocalOutcome.BlockedHandoffPause(manualFreeze.reason)
             }
-        } else if (!isLocalActive && !aiSettings.enabled) {
-            // Local auto-reply and AI are off while an external webhook/SA path may still be active
+        } else if (!isLocalActive) {
+            // Local auto-reply is off while an external Smart Advisor / webhook path may still be active
             return LocalOutcome.NoMatch
         }
 
@@ -341,7 +341,15 @@ class AutoReplyEngine internal constructor(
         val ruleReplyType = decision.replyType
         val ruleImageUri = decision.imageUri?.takeIf { it.isNotBlank() }
 
-        if (!decision.matched || (replyToSend.isNullOrBlank() && ruleImageUri == null)) {
+        if (!decision.matched ||
+            decision.sourceCategory == ReplySourceCategory.DRIVING_MODE ||
+            decision.sourceCategory == ReplySourceCategory.MENU_REPLY ||
+            decision.sourceCategory == ReplySourceCategory.LOCAL_RULE ||
+            decision.sourceCategory == ReplySourceCategory.AI_ENGINE ||
+            decision.sourceCategory == ReplySourceCategory.WILDCARD_RULE ||
+            decision.sourceCategory == ReplySourceCategory.WEBHOOK ||
+            (replyToSend.isNullOrBlank() && ruleImageUri == null)
+        ) {
             return LocalOutcome.NoMatch
         }
 
@@ -363,10 +371,7 @@ class AutoReplyEngine internal constructor(
         if (settings.replyDelaySeconds > 0) {
             delay(settings.replyDelaySeconds * 1000L)
             val latestSettings = repository.getCurrentSettings()
-            if (!latestSettings.isAutoReplyEnabled &&
-                !latestSettings.isDrivingModeEnabled &&
-                !aiSettingsPrefs.current().enabled
-            ) {
+            if (!latestSettings.isAutoReplyEnabled && !latestSettings.isDrivingModeEnabled) {
                 return LocalOutcome.BlockedDisabled
             }
         }

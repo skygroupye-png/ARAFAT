@@ -16,6 +16,7 @@ import com.example.data.security.SmartAdvisorPrefs
 import com.example.network.HttpTransport
 import com.example.network.TokenBucketRateLimiter
 import com.example.network.WebhookClient
+import com.example.network.security.SensitiveDataRedactor
 import com.example.network.smartadvisor.SmartAdvisorAuthResolver
 import com.example.network.smartadvisor.SmartAdvisorClient
 import com.example.network.smartadvisor.SmartAdvisorResponseParser
@@ -294,10 +295,9 @@ class NotificationCoordinator internal constructor(
         val webhookEnabled = serverConfig?.isEnabled == true
         val saEnabled = smartAdvisorPrefs.enabled
         val aiSettings = aiSettingsPrefs?.current()
-        val aiEnabled = aiSettings?.enabled == true
-        val webhookStandaloneEligible = webhookEnabled && !aiEnabled &&
-            (serverConfig?.effectiveWebhookMode() == WebhookMode.STANDALONE_FALLBACK)
-        val saStandaloneEligible = saEnabled && !aiEnabled
+        // Phase 1 architectural rule: Webhook (including STANDALONE_FALLBACK) must NOT own customer replies.
+        val webhookStandaloneEligible = false
+        val saStandaloneEligible = saEnabled
 
         val isSystemNotif = isNonReplyableSystemNotification(payload.senderName, payload.messageText)
         val normalizedIncoming = normalizeForComparison(payload.messageText)
@@ -325,7 +325,7 @@ class NotificationCoordinator internal constructor(
         }
 
         // 1. Any path enabled? (No reservation, no token)
-        val localActive = (settings.isAutoReplyEnabled || settings.isDrivingModeEnabled || aiEnabled) &&
+        val localActive = (settings.isAutoReplyEnabled || settings.isDrivingModeEnabled) &&
             (payload.packageName in settings.enabledPackages)
         val externalEligible = (webhookStandaloneEligible || saStandaloneEligible) &&
             (payload.packageName in settings.enabledPackages || payload.replyAction != null)
@@ -461,13 +461,13 @@ class NotificationCoordinator internal constructor(
 
         // 5. Atomic Reservation (msgKey)
         val effectiveAttempts = when {
-            webhookEnabled && serverConfig != null -> serverConfig.retryCount
             saEnabled -> smartAdvisorPrefs.maxAttempts
+            webhookEnabled && serverConfig != null -> serverConfig.retryCount
             else -> HttpTransport.DEFAULT_MAX_ATTEMPTS
         }
         val effectiveTimeoutSeconds = when {
-            webhookEnabled && serverConfig != null -> serverConfig.timeoutSeconds
             saEnabled -> smartAdvisorPrefs.timeoutSeconds
+            webhookEnabled && serverConfig != null -> serverConfig.timeoutSeconds
             else -> HttpTransport.DEFAULT_TIMEOUT_SECONDS
         }
         val leaseMs = computeLeaseDurationMs(
@@ -603,7 +603,9 @@ class NotificationCoordinator internal constructor(
         useAccessibilityFallback: Boolean,
         now: Long
     ): CoordinatorResult {
-        if (!webhookEnabled && !saEnabled) {
+        // Phase 1 architectural rule: WordPress Smart Advisor is the sole owner of customer replies;
+        // standalone Webhook never acts as an alternative reply generator even if webhookEnabled is passed.
+        if (!saEnabled) {
             idempotencyGuard.releaseReservation(msgKey)
             return CoordinatorResult(msgKey, "NO_MATCH")
         }
@@ -625,55 +627,11 @@ class NotificationCoordinator internal constructor(
         )
         val activeSaCtx = conversationMemoryManager?.getActiveKnowledgeContext(convKey)
         val activeProduct = memCtx?.lastProductDiscussed.orEmpty()
-        val hasActiveContext = memCtx?.let {
-            conversationMemoryManager.hasActiveContextualHistory(it, excludeLastUserMessage = true)
-        } == true || activeSaCtx != null
-        val preEval = ExternalReplyQualityGuard.evaluatePreExternal(
-            userMessage = cleanedInboundText,
-            activeProduct = activeProduct,
-            hasActiveContext = hasActiveContext,
-            waitingForCategoryClarification = activeSaCtx?.clarificationNeeded == true
-        )
-        val effectiveProductHint = preEval.activeProductHint.ifBlank { activeProduct }
-
-        val currentAiSettings = aiSettingsPrefs?.current()
-        if (preEval.shortCircuitReply != null) {
-            val shortCircuitText = AiReplyTemplateFormatter.applyTemplates(preEval.shortCircuitReply, currentAiSettings)
-            recordPreSendEchoByKey(
-                convKey = convKey,
-                legacyConvKey = conversationKey(payload.packageName, payload.senderName),
-                replyText = shortCircuitText,
-                packageName = payload.packageName
-            )
-            val sendOutcome = replyDispatcher.dispatchReply(
-                msgKey = msgKey,
-                targetPackage = payload.packageName,
-                senderName = payload.senderName,
-                replyText = shortCircuitText,
-                replyAction = payload.replyAction,
-                contentIntent = payload.contentIntent,
-                useAccessibilityFallback = useAccessibilityFallback,
-                directMethodLabel = if (webhookEnabled) "Webhook-DirectReply" else "SmartAdvisor-DirectReply",
-                accessibilityMethodLabel = if (webhookEnabled) "Webhook-Accessibility" else "SmartAdvisor-Accessibility",
-                directSendInvoker = payload.directSendInvoker,
-                contentSendInvoker = payload.contentSendInvoker
-            )
-            return handleExternalSendOutcome(
-                sendOutcome = sendOutcome,
-                payload = payload,
-                msgKey = msgKey,
-                convKey = convKey,
-                webhookEnabled = webhookEnabled,
-                loggedReply = shortCircuitText,
-                activeProductHint = effectiveProductHint,
-                contextWindowPairs = contextWindowPairs,
-                externalTraceId = DiagnosticTraceContext.newTraceId(),
-                now = now
-            )
+        val effectiveProductHint = activeProduct.ifBlank {
+            ExternalReplyQualityGuard.extractCleanProductCandidate(cleanedInboundText)
         }
-
-        val outboundText = preEval.rewrittenOutboundQuery?.takeIf { it.isNotBlank() }
-            ?: ExternalReplyQualityGuard.stripMetaAdBoilerplate(cleanedInboundText).ifBlank { cleanedInboundText }
+        val outboundText = ExternalReplyQualityGuard.stripMetaAdBoilerplate(cleanedInboundText)
+            .ifBlank { cleanedInboundText }
         val msg = IncomingMessage(
             app = payload.packageName,
             sender = payload.senderName,
@@ -687,28 +645,14 @@ class NotificationCoordinator internal constructor(
         )
 
         val externalTraceId = DiagnosticTraceContext.newTraceId()
-        val result = when {
-            webhookEnabled && serverConfig != null -> webhookClient.send(
-                config = serverConfig,
-                msg = msg,
-                idempotencyKey = msgKey,
-                traceId = externalTraceId
-            )
-            saEnabled -> {
-                val excludeIds = conversationMemoryManager?.getShownProductIds(convKey).orEmpty()
-                smartAdvisorClient.send(
-                    msg = msg,
-                    idempotencyKey = msgKey,
-                    excludeProductIds = excludeIds,
-                    traceId = externalTraceId,
-                    activeContext = activeSaCtx
-                )
-            }
-            else -> {
-                idempotencyGuard.releaseReservation(msgKey)
-                return CoordinatorResult(msgKey, "NO_MATCH")
-            }
-        }
+        val excludeIds = conversationMemoryManager?.getShownProductIds(convKey).orEmpty()
+        val result = smartAdvisorClient.send(
+            msg = msg,
+            idempotencyKey = msgKey,
+            excludeProductIds = excludeIds,
+            traceId = externalTraceId,
+            activeContext = activeSaCtx
+        )
 
         return when (result) {
             is HttpTransport.Result.Success -> {
@@ -772,17 +716,40 @@ class NotificationCoordinator internal constructor(
                     idempotencyGuard.markCompleted(msgKey)
                     CoordinatorResult(msgKey, "WEBHOOK_NO_REPLY")
                 } else {
-                    val guarded = ExternalReplyQualityGuard.guardExternalPayload(
+                    val rawReplyCandidate = rawCandidateReply.orEmpty()
+                    val inspection = ExternalReplyQualityGuard.inspectExternalPayload(
                         userMessage = cleanedInboundText,
                         activeProduct = effectiveProductHint,
-                        followUpKind = preEval.followUpKind,
-                        rawReplyText = rawCandidateReply.orEmpty(),
+                        rawReplyText = rawReplyCandidate,
                         parsedPayload = parsedSa
                     )
-                    val selectedProduct = if (guarded.suppressedProductCard) null else candidateProduct
-                    val categoryCard = if (guarded.suppressedCategoryCard) null else candidateCategoryCard
+                    if (!inspection.isValid) {
+                        val anomalies = buildList {
+                            if (inspection.anomalyReason == "blocked_irrelevant_search_results" ||
+                                inspection.anomalyReason == "repaired_currency_question_reply" ||
+                                inspection.anomalyReason == "repaired_return_policy_reply" ||
+                                inspection.anomalyReason == "blocked_soap_dish_mismatch"
+                            ) {
+                                add(DiagnosticAnomaly.REPLY_QUESTION_MISMATCH)
+                            } else {
+                                add(DiagnosticAnomaly.INVALID_REPLY)
+                            }
+                        }
+                        diagnosticLogger?.logTrace(
+                            traceId = externalTraceId,
+                            operationType = "external_reply_quality_audit",
+                            stage = DiagnosticStage.STAGE_10_REPLY_COMPOSED,
+                            outcome = DiagnosticOutcome.UNKNOWN,
+                            category = DiagnosticCategory.REPLY_ANOMALY,
+                            errorCode = inspection.anomalyReason,
+                            description = "تم رصد ملاحظة جودة على رد WordPress وتمرير الرد الأصلي كما هو: ${inspection.warnings.joinToString(", ")}",
+                            anomalies = anomalies
+                        )
+                    }
+                    val selectedProduct = candidateProduct
+                    val categoryCard = candidateCategoryCard
 
-                    if (parsedSa != null && !guarded.suppressedProductCard && !guarded.suppressedCategoryCard) {
+                    if (parsedSa != null) {
                         val shownIds = parsedSa.products.mapNotNull { it.productId }
                         if (shownIds.isNotEmpty()) {
                             conversationMemoryManager?.recordShownProductIds(convKey, shownIds)
@@ -792,29 +759,39 @@ class NotificationCoordinator internal constructor(
                         }
                     }
 
+                    val safeWordPressReply = SensitiveDataRedactor.scrub(rawReplyCandidate)
                     val rawCaptionOrReply = when {
-                        selectedProduct != null -> guarded.replyText.ifBlank { selectedProduct.buildCaption() }
-                        categoryCard != null -> guarded.replyText.ifBlank {
-                            categoryCard.buildCaption(
-                                storeName = parsedSa?.storeName.orEmpty(),
-                                includeCount = cardTemplate.showCategoryCount
+                        selectedProduct != null -> safeWordPressReply.ifBlank {
+                            SensitiveDataRedactor.scrub(selectedProduct.buildCaption())
+                        }
+                        categoryCard != null -> safeWordPressReply.ifBlank {
+                            SensitiveDataRedactor.scrub(
+                                categoryCard.buildCaption(
+                                    storeName = parsedSa?.storeName.orEmpty(),
+                                    includeCount = cardTemplate.showCategoryCount
+                                )
                             )
                         }
-                        else -> guarded.replyText
+                        else -> safeWordPressReply
                     }
-                    val finalCaptionOrReply = AiReplyTemplateFormatter.applyTemplates(rawCaptionOrReply, currentAiSettings)
+                    // Phase 1 architectural rule: deliver WordPress reply verbatim (with secret redaction only),
+                    // without AiReplyTemplateFormatter prefixes/suffixes or local replacement text.
+                    val finalCaptionOrReply = rawCaptionOrReply
                     val rawTextFallback = when {
                         selectedProduct != null -> parsedSa?.replyText?.takeIf { it.isNotBlank() }
-                            ?: selectedProduct.buildTextFallbackReply()
-                        categoryCard != null -> guarded.replyText.ifBlank {
-                            categoryCard.buildTextFallbackReply(
-                                storeName = parsedSa?.storeName.orEmpty(),
-                                includeCount = cardTemplate.showCategoryCount
+                            ?.let { SensitiveDataRedactor.scrub(it) }
+                            ?: SensitiveDataRedactor.scrub(selectedProduct.buildTextFallbackReply())
+                        categoryCard != null -> safeWordPressReply.ifBlank {
+                            SensitiveDataRedactor.scrub(
+                                categoryCard.buildTextFallbackReply(
+                                    storeName = parsedSa?.storeName.orEmpty(),
+                                    includeCount = cardTemplate.showCategoryCount
+                                )
                             )
                         }
                         else -> finalCaptionOrReply
                     }
-                    val textFallback = AiReplyTemplateFormatter.applyTemplates(rawTextFallback, currentAiSettings)
+                    val textFallback = rawTextFallback
                     val loggedReply = when {
                         selectedProduct != null -> "[صورة منتج]\n$finalCaptionOrReply"
                         categoryCard != null -> "[صورة تصنيف]\n$finalCaptionOrReply"

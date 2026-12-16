@@ -191,14 +191,16 @@ class UnifiedSmartReplyService internal constructor(
         val serverConfig = serverRepo?.get()
         val webhookEnabled = serverConfig?.isEnabled == true
         val saEnabled = smartAdvisorPrefs?.enabled == true
-        val webhookStandaloneEligible = webhookEnabled && !aiSettings.enabled &&
+        val isStandaloneWebhookConfigured = webhookEnabled &&
             (serverConfig?.effectiveWebhookMode() == WebhookMode.STANDALONE_FALLBACK)
-        val saStandaloneEligible = saEnabled && !aiSettings.enabled
+        // Phase 1 architectural rule: Webhook (including STANDALONE_FALLBACK) must NOT own customer replies.
+        val webhookStandaloneEligible = false
+        val saStandaloneEligible = saEnabled
 
         // 2. Policy & activation checks
         if (request.checkPolicy) {
             if (request.requireLocalActiveWhenCheckingPolicy) {
-                val isLocalActive = (settings.isAutoReplyEnabled || settings.isDrivingModeEnabled || aiSettings.enabled) &&
+                val isLocalActive = (settings.isAutoReplyEnabled || settings.isDrivingModeEnabled) &&
                     (request.packageName in settings.enabledPackages)
                 if (!isLocalActive) {
                     return Decision(
@@ -225,10 +227,11 @@ class UnifiedSmartReplyService internal constructor(
                 val groupMode = serverConfig?.let {
                     runCatching { GroupReplyMode.valueOf(it.sendOnGroup) }.getOrDefault(GroupReplyMode.KEYWORD_ONLY)
                 } ?: GroupReplyMode.KEYWORD_ONLY
-                val localEnabled = settings.isAutoReplyEnabled || settings.isDrivingModeEnabled || aiSettings.enabled
+                val localEnabled = settings.isAutoReplyEnabled || settings.isDrivingModeEnabled
                 val groupBlocked = (localEnabled && !settings.replyInGroups) ||
                     (!localEnabled && webhookStandaloneEligible && groupMode == GroupReplyMode.NEVER) ||
-                    (!localEnabled && !webhookStandaloneEligible && saStandaloneEligible && !settings.replyInGroups)
+                    (!localEnabled && !webhookStandaloneEligible && saStandaloneEligible && !settings.replyInGroups) ||
+                    (!localEnabled && isStandaloneWebhookConfigured && !saStandaloneEligible && groupMode == GroupReplyMode.NEVER)
                 if (groupBlocked) {
                     return Decision(
                         matched = false,
@@ -245,8 +248,8 @@ class UnifiedSmartReplyService internal constructor(
             }
         }
 
-        // 3. Driving Mode
-        if (settings.isDrivingModeEnabled && settings.drivingModeReplyText.isNotBlank()) {
+        // 3. Driving Mode (Sandbox preview only; Phase 1 prohibits local customer replies in live path)
+        if (request.isSandbox && settings.isDrivingModeEnabled && settings.drivingModeReplyText.isNotBlank()) {
             evaluated += "وضع القيادة"
             val finalDriving = SensitiveDataRedactor.scrub(settings.drivingModeReplyText.trim(), secretVault)
             return Decision(
@@ -259,41 +262,46 @@ class UnifiedSmartReplyService internal constructor(
                 latencyMs = elapsed(startMs),
                 conversationKey = resolvedConvKey
             )
+        } else if (!request.isSandbox && settings.isDrivingModeEnabled) {
+            evaluated += "تخطي وضع القيادة في المسار الحي (الملكية لـ Smart Advisor)"
         }
 
-        // 4. Interactive Menus (shared key consistency: senderKey for live if override blank, resolvedConvKey for sandbox)
-        evaluated += "القوائم التفاعلية"
-        val menuKey = if (request.isSandbox) {
-            resolvedConvKey
+        // 4. Interactive Menus (Sandbox preview only; Phase 1 prohibits local menu replies on customer notifications)
+        if (request.isSandbox) {
+            evaluated += "القوائم التفاعلية"
+            val menuKey = resolvedConvKey
+            val menuReply = menuReplyManager.processConversationMessage(menuKey, cleanMessage)
+            if (!menuReply.isNullOrBlank()) {
+                return Decision(
+                    matched = true,
+                    replyText = menuReply,
+                    displayReplyText = menuReply,
+                    sourceLabel = ReplySourceCategory.MENU_REPLY.labelAr,
+                    sourceCategory = ReplySourceCategory.MENU_REPLY,
+                    evaluatedPath = evaluated,
+                    latencyMs = elapsed(startMs),
+                    conversationKey = resolvedConvKey
+                )
+            }
         } else {
-            "${request.packageName}:${request.senderName.trim().lowercase()}"
-        }
-        val menuReply = menuReplyManager.processConversationMessage(menuKey, cleanMessage)
-        if (!menuReply.isNullOrBlank()) {
-            return Decision(
-                matched = true,
-                replyText = menuReply,
-                displayReplyText = menuReply,
-                sourceLabel = ReplySourceCategory.MENU_REPLY.labelAr,
-                sourceCategory = ReplySourceCategory.MENU_REPLY,
-                evaluatedPath = evaluated,
-                latencyMs = elapsed(startMs),
-                conversationKey = resolvedConvKey
-            )
+            evaluated += "تخطي القوائم التفاعلية في المسار الحي (الملكية لـ Smart Advisor)"
         }
 
-        // 5. User Keyword Rules (specific rules before AI, unless disabled in settings)
-        val enabledRules = if (aiSettings.useKeywordRules) {
+        // 5. User Keyword Rules (Sandbox preview only; Phase 1 prohibits local keyword/starter/fixed replies on customer path)
+        val enabledRules = if (request.isSandbox && aiSettings.useKeywordRules) {
             repository.getEnabledRulesOnce()
         } else {
-            evaluated += "تخطي قواعد الكلمات (معطلة)"
+            evaluated += if (!request.isSandbox) {
+                "تخطي قواعد الكلمات في المسار الحي (الملكية لـ Smart Advisor)"
+            } else {
+                "تخطي قواعد الكلمات (معطلة)"
+            }
             emptyList()
         }
-        var keywordContextHint = ""
-        if (aiSettings.useKeywordRules) {
+        if (request.isSandbox && aiSettings.useKeywordRules) {
             evaluated += "القواعد المحلية"
             var specificRules = enabledRules.filter { it.keyword.trim() != "*" }
-            val smartOrExternalActive = aiSettings.enabled || saStandaloneEligible || webhookStandaloneEligible
+            val smartOrExternalActive = saStandaloneEligible || webhookStandaloneEligible
             var matchedSpecific = RuleMatcher.findBestMatch(cleanMessage, specificRules)
             while (matchedSpecific != null && smartOrExternalActive) {
                 val candidateResolved = repository.resolveRuleContent(matchedSpecific)
@@ -350,264 +358,17 @@ class UnifiedSmartReplyService internal constructor(
                         )
                     }
                 } else {
-                    evaluated += "قاعدة غير حاسمة (${matchedSpecific.keyword}) ← انتقال للذكاء الاصطناعي"
-                    keywordContextHint = nonConclusiveHint
+                    evaluated += "قاعدة غير حاسمة (${matchedSpecific.keyword}) ← تحويل للرد الخارجي"
                 }
             }
         }
 
-        // 6. AI Orchestrator (Single Conversation Orchestrator: Primary -> Fallback + Smart Advisor + Webhook tools)
-        var lastAiOutcome: SmartCollaborationCoordinator.CollaborationOutcome? = null
-        var usedSmartCollab = false
-        var directAiError: String? = null
+        // 6. Phase 1 architectural boundary: Android AI (SmartCollaborationCoordinator / AIReplyEngine)
+        // is strictly for Personal AI tasks and MUST NOT generate WhatsApp/Telegram customer replies.
 
-        if (aiSettings.enabled) {
-            if (smartCollaborationCoordinator != null) {
-                usedSmartCollab = true
-                evaluated += if (aiSettings.provider == AIReplyEngine.Provider.NEW_API) {
-                    "New API"
-                } else {
-                    "AI (${aiSettings.provider.labelAr})"
-                }
-                val collab = smartCollaborationCoordinator.collaborate(
-                    SmartCollaborationCoordinator.CollaborationInput(
-                        packageName = request.packageName,
-                        senderName = request.senderName,
-                        rawTitle = request.rawTitle,
-                        phone = request.phone,
-                        groupName = request.groupName,
-                        isGroup = request.isGroup,
-                        messageText = effectiveDownstreamMessage,
-                        isSandbox = request.isSandbox,
-                        conversationKeyOverride = resolvedConvKey,
-                        messageId = request.msgKey,
-                        keywordContextHint = keywordContextHint
-                    )
-                )
-                lastAiOutcome = collab
-                if (collab.switchedToQwen) {
-                    evaluated += "الاحتياطي (${aiSettings.effectiveOllamaModel()})"
-                }
-                if (collab.calledSmartAdvisor) {
-                    evaluated += "Smart Advisor 6.5.0"
-                }
-                if (collab.calledWebhook) {
-                    evaluated += "أداة Webhook"
-                }
-
-                if (collab.suppressedByUnknownIntent) {
-                    evaluated += "كتم الرد (رسالة غير مفهومة)"
-                    val sandboxNotice = if (request.isSandbox) {
-                        "تم كتم الرد تلقائياً لأن الرسالة غير مفهومة ومفتاح عدم الرد مفعّل."
-                    } else {
-                        ""
-                    }
-                    return Decision(
-                        matched = false,
-                        replyText = "",
-                        displayReplyText = sandboxNotice,
-                        sourceLabel = "كتم الرد (عدم فهم)",
-                        sourceCategory = ReplySourceCategory.NO_MATCH,
-                        evaluatedPath = evaluated,
-                        latencyMs = elapsed(startMs),
-                        conversationKey = collab.conversationKey,
-                        usedSmartCollaboration = true,
-                        usedNewApi = collab.usedNewApi,
-                        activeEngineLabel = collab.activeEngine,
-                        switchedToQwen = collab.switchedToQwen,
-                        detectedIntent = collab.saIntent,
-                        memoryLoaded = collab.memoryLoaded,
-                        stageLatenciesMs = collab.stageLatenciesMs,
-                        redactedError = collab.redactedError,
-                        suppressedByUnknownIntent = true,
-                        processingClassification = collab.processingClassification,
-                        traceId = collab.traceId
-                    )
-                }
-
-                if (!collab.replyText.isNullOrBlank()) {
-                    if (request.isSandbox) {
-                        conversationMemoryManager?.commitAssistantTurnImmediately(
-                            conversationKey = resolvedConvKey,
-                            assistantReply = collab.replyText,
-                            contextWindowPairs = aiSettings.contextWindowPairs,
-                            isSandbox = true
-                        )
-                    }
-                    val category = if (collab.calledSmartAdvisor && !collab.calledWebhook) {
-                        ReplySourceCategory.SMART_ADVISOR
-                    } else {
-                        ReplySourceCategory.AI_ENGINE
-                    }
-                    val label = when {
-                        collab.calledSmartAdvisor && collab.calledWebhook ->
-                            "${collab.activeEngine} + Smart Advisor + Webhook"
-                        collab.calledSmartAdvisor ->
-                            "${collab.activeEngine} + Smart Advisor"
-                        collab.calledWebhook ->
-                            "${collab.activeEngine} + Webhook"
-                        else ->
-                            collab.activeEngine.ifBlank { "الذكاء الاصطناعي" }
-                    }
-                    val cardTemplate = collab.cardTemplate
-                    val cappedProducts = collab.products.take(cardTemplate.maxProducts.coerceIn(1, 5))
-                    val maxImgsPerProd = cardTemplate.imagesPerProduct.coerceIn(1, 4)
-                    val productImageUrls = if (!cardTemplate.showProductImages) {
-                        emptyList()
-                    } else {
-                        buildList<String> {
-                            if (cappedProducts.size > 1) {
-                                cappedProducts.forEach { prod ->
-                                    prod.allValidImageUrls().firstOrNull()?.let { url ->
-                                        if (none { it.equals(url, ignoreCase = true) }) add(url)
-                                    }
-                                }
-                            } else if (collab.productMessage?.canSendAsImage() == true) {
-                                collab.productMessage.allValidImageUrls().take(maxImgsPerProd).forEach { url ->
-                                    if (none { it.equals(url, ignoreCase = true) }) add(url)
-                                }
-                            } else {
-                                cappedProducts.forEach { prod ->
-                                    prod.allValidImageUrls().firstOrNull()?.let { url ->
-                                        if (none { it.equals(url, ignoreCase = true) }) add(url)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    val isProductImage = cardTemplate.showProductImages && (
-                        (collab.responseType == ResponseType.PRODUCT_IMAGE &&
-                            collab.productMessage?.canSendAsImage() == true) ||
-                            productImageUrls.isNotEmpty()
-                        )
-                    val effectiveCategoryCard = if (cardTemplate.showCategoryCard) {
-                        collab.categoryCard?.let { card ->
-                            if (!cardTemplate.showCategoryImage) card.copy(imageUrl = null) else card
-                        }
-                    } else {
-                        null
-                    }
-                    val isCategoryImageCard = !isProductImage &&
-                        cardTemplate.showCategoryCard &&
-                        cardTemplate.showCategoryImage &&
-                        effectiveCategoryCard?.canSendAsImage() == true &&
-                        (collab.responseType == ResponseType.CATEGORY_LINK || collab.productNotFound)
-                    // Rule 6: Preserve AI Orchestrator's composed final wording; use buildCaption() ONLY if blank.
-                    val finalReplyText = collab.replyText.ifBlank {
-                        when {
-                            collab.productMessage != null -> collab.productMessage.buildCaption()
-                            isCategoryImageCard -> effectiveCategoryCard!!.buildCaption(
-                                storeName = collab.storeName,
-                                includeCount = cardTemplate.showCategoryCount
-                            )
-                            else -> ""
-                        }
-                    }
-                    val resolvedImageUris = when {
-                        productImageUrls.isNotEmpty() -> productImageUrls
-                        isCategoryImageCard -> listOfNotNull(effectiveCategoryCard?.imageUrl)
-                        else -> emptyList()
-                    }
-                    val displayText = when {
-                        productImageUrls.size > 1 -> "[صور منتجات (${productImageUrls.size})]\n$finalReplyText"
-                        isProductImage -> "[صورة منتج]\n$finalReplyText"
-                        isCategoryImageCard -> "[صورة تصنيف]\n$finalReplyText"
-                        else -> finalReplyText
-                    }
-                    return Decision(
-                        matched = true,
-                        replyText = finalReplyText,
-                        displayReplyText = displayText,
-                        sourceLabel = label,
-                        sourceCategory = category,
-                        replyType = if (isProductImage || isCategoryImageCard) ReplyRuleEntity.REPLY_TYPE_BOTH else ReplyRuleEntity.REPLY_TYPE_TEXT,
-                        imageUri = resolvedImageUris.firstOrNull(),
-                        evaluatedPath = evaluated,
-                        latencyMs = elapsed(startMs),
-                        conversationKey = collab.conversationKey,
-                        usedSmartCollaboration = true,
-                        usedNewApi = collab.usedNewApi,
-                        activeEngineLabel = collab.activeEngine,
-                        switchedToQwen = collab.switchedToQwen,
-                        calledSmartAdvisor = collab.calledSmartAdvisor,
-                        calledWebhook = collab.calledWebhook,
-                        detectedIntent = collab.saIntent,
-                        saToolReason = collab.saToolReason,
-                        webhookToolReason = collab.webhookToolReason,
-                        webhookDataSnippet = collab.webhookDataSnippet,
-                        webhookStatusCode = collab.webhookStatusCode,
-                        invokedTools = collab.invokedTools,
-                        toolRoundsUsed = collab.toolRoundsUsed,
-                        verifiedStoreDataUsed = collab.verifiedStoreDataUsed,
-                        verifiedDataSnippet = collab.verifiedDataSnippet,
-                        memoryLoaded = collab.memoryLoaded,
-                        memoryUpdated = collab.memoryUpdated,
-                        needsHuman = collab.needsHuman,
-                        stageLatenciesMs = collab.stageLatenciesMs,
-                        redactedError = collab.redactedError,
-                        responseType = collab.responseType,
-                        productMessage = collab.productMessage ?: cappedProducts.firstOrNull { it.canSendAsImage() },
-                        products = cappedProducts,
-                        fallbackTextReply = collab.fallbackTextReply.ifBlank { finalReplyText },
-                        storeName = collab.storeName,
-                        processingClassification = collab.processingClassification,
-                        traceId = collab.traceId,
-                        qualityReport = collab.qualityReport,
-                        categoryUrl = collab.categoryUrl,
-                        categoryName = collab.categoryName,
-                        categoryPath = collab.categoryPath,
-                        categoryCard = effectiveCategoryCard,
-                        productNotFound = collab.productNotFound,
-                        requestedProductName = collab.requestedProductName,
-                        imageUris = resolvedImageUris,
-                        cardTemplate = cardTemplate
-                    )
-                }
-            } else {
-                evaluated += "AI (${aiSettings.provider.labelAr})"
-                val apiKey = secretVault.get(AiSettingsPrefs.apiKeyRefFor(aiSettings.provider))
-                val constrainedPrompt = buildDirectAiSystemPrompt(aiSettings, keywordContextHint)
-                val aiConfig = AIReplyEngine.AIConfig(
-                    provider = aiSettings.provider,
-                    apiKey = apiKey,
-                    model = aiSettings.effectivePrimaryModel(),
-                    systemPrompt = constrainedPrompt,
-                    temperature = aiSettings.temperature,
-                    maxTokens = aiSettings.maxTokens,
-                    baseUrl = aiSettings.primaryBaseUrl
-                )
-                val rawAiReply = aiReplyEngine.generateReplyWithFallback(
-                    message = cleanMessage,
-                    primaryConfig = aiConfig,
-                    context = "المرسل: ${request.senderName}"
-                )
-                val finalAiReply = rawAiReply?.let {
-                    val scrubbed = SensitiveDataRedactor.scrub(it, secretVault)
-                    val formatted = ReplyQualityGuard.formatForWhatsApp(scrubbed)
-                    val toned = AIReplyEngine.enforceToneAndLength(formatted, aiSettings)
-                    AiReplyTemplateFormatter.applyTemplates(toned, aiSettings)
-                }
-                if (!finalAiReply.isNullOrBlank()) {
-                    return Decision(
-                        matched = true,
-                        replyText = finalAiReply,
-                        displayReplyText = finalAiReply,
-                        sourceLabel = "الذكاء الاصطناعي (${aiSettings.provider.labelAr})",
-                        sourceCategory = ReplySourceCategory.AI_ENGINE,
-                        evaluatedPath = evaluated,
-                        latencyMs = elapsed(startMs),
-                        conversationKey = resolvedConvKey,
-                        usedNewApi = aiSettings.provider == AIReplyEngine.Provider.NEW_API,
-                        activeEngineLabel = "${aiSettings.provider.labelAr} (${aiSettings.effectivePrimaryModel()})"
-                    )
-                } else {
-                    directAiError = "تعذر الحصول على استجابة من محرك الذكاء الاصطناعي"
-                }
-            }
-        }
-
-        // 7. Wildcard Rule "*" (strictly after AI/Collaboration)
-        if (aiSettings.useKeywordRules) {
+        // 7. Wildcard Rule "*" (Sandbox preview only when Smart Advisor & Webhook are inactive;
+        // Phase 1 prohibits wildcard catch-all replies on live customer notifications)
+        if (request.isSandbox && aiSettings.useKeywordRules && !saStandaloneEligible && !webhookStandaloneEligible) {
             val wildcardRules = enabledRules.filter { it.keyword.trim() == "*" }
             val wildcardMatch = RuleMatcher.findBestMatch(cleanMessage, wildcardRules)
             if (wildcardMatch != null) {
@@ -649,47 +410,13 @@ class UnifiedSmartReplyService internal constructor(
                         imageUri = if (hasImage) resolvedRule.imageUri else null,
                         evaluatedPath = evaluated,
                         latencyMs = elapsed(startMs),
-                        conversationKey = resolvedConvKey,
-                        usedSmartCollaboration = usedSmartCollab,
-                        usedNewApi = lastAiOutcome?.usedNewApi == true,
-                        switchedToQwen = lastAiOutcome?.switchedToQwen == true,
-                        redactedError = lastAiOutcome?.redactedError ?: directAiError
+                        conversationKey = resolvedConvKey
                     )
                 }
             }
         }
 
-        // 8. Explicit Safe Fallback Reply when AI failed (technical failure only)
-        if (aiSettings.enabled && aiSettings.safeFallbackReply.isNotBlank()) {
-            evaluated += "الرد الآمن البديل"
-            val safeReply = SensitiveDataRedactor.scrub(aiSettings.safeFallbackReply.trim(), secretVault)
-            diagnosticLogger.log(
-                tag = DiagnosticEventTag.FALLBACK_USED,
-                conversationId = resolvedConvKey,
-                messageId = request.msgKey,
-                detectedStatus = (lastAiOutcome?.processingClassification?.status
-                    ?: MessageProcessingStatus.SERVICE_ERROR).name,
-                decision = "SAFE_TECHNICAL_FALLBACK_REPLY",
-                errorSource = lastAiOutcome?.activeEngine ?: aiSettings.provider.name
-            )
-            return Decision(
-                matched = true,
-                replyText = safeReply,
-                displayReplyText = safeReply,
-                sourceLabel = "الرد الآمن البديل",
-                sourceCategory = ReplySourceCategory.AI_ENGINE,
-                evaluatedPath = evaluated,
-                latencyMs = elapsed(startMs),
-                conversationKey = resolvedConvKey,
-                usedSmartCollaboration = usedSmartCollab,
-                usedNewApi = lastAiOutcome?.usedNewApi == true,
-                switchedToQwen = lastAiOutcome?.switchedToQwen == true,
-                redactedError = lastAiOutcome?.redactedError ?: directAiError,
-                processingClassification = lastAiOutcome?.processingClassification?.copy(finalReply = safeReply)
-            )
-        }
-
-        // 9. Standalone Webhook / Standalone Smart Advisor (strictly ONLY when AI Orchestrator is disabled!)
+        // 8. Standalone Webhook / Standalone Smart Advisor (independent of Personal AI enabled state)
         if (request.includeExternalStandalone) {
             val isWebhookActive = webhookStandaloneEligible && serverConfig != null && webhookClient != null
             val isSaActive = saStandaloneEligible && smartAdvisorClient != null
@@ -706,47 +433,10 @@ class UnifiedSmartReplyService internal constructor(
                 )
                 val activeSaCtx = conversationMemoryManager?.getActiveKnowledgeContext(resolvedConvKey)
                 val activeProduct = memCtx?.lastProductDiscussed.orEmpty()
-                val hasActiveContext = memCtx?.let {
-                    conversationMemoryManager?.hasActiveContextualHistory(it, excludeLastUserMessage = true)
-                } == true || activeSaCtx != null
-                val preEval = ExternalReplyQualityGuard.evaluatePreExternal(
-                    userMessage = cleanMessage,
-                    activeProduct = activeProduct,
-                    hasActiveContext = hasActiveContext,
-                    waitingForCategoryClarification = activeSaCtx?.clarificationNeeded == true
-                )
-                if (preEval.shortCircuitReply != null) {
-                    evaluated += "حارس جودة الردود (${preEval.followUpKind.name})"
-                    val templated = AiReplyTemplateFormatter.applyTemplates(preEval.shortCircuitReply, aiSettings)
-                    val scrubbed = SensitiveDataRedactor.scrub(templated, secretVault)
-                    if (request.isSandbox) {
-                        conversationMemoryManager?.commitAssistantTurnImmediately(
-                            conversationKey = resolvedConvKey,
-                            assistantReply = scrubbed,
-                            contextWindowPairs = aiSettings.contextWindowPairs,
-                            productOverride = preEval.activeProductHint,
-                            isSandbox = true
-                        )
-                    }
-                    return Decision(
-                        matched = true,
-                        replyText = scrubbed,
-                        displayReplyText = scrubbed,
-                        sourceLabel = if (isWebhookActive) ReplySourceCategory.WEBHOOK.labelAr else ReplySourceCategory.SMART_ADVISOR.labelAr,
-                        sourceCategory = if (isWebhookActive) ReplySourceCategory.WEBHOOK else ReplySourceCategory.SMART_ADVISOR,
-                        evaluatedPath = evaluated,
-                        latencyMs = elapsed(startMs),
-                        conversationKey = resolvedConvKey,
-                        calledWebhook = isWebhookActive,
-                        calledSmartAdvisor = isSaActive,
-                        fallbackTextReply = scrubbed,
-                        memoryLoaded = memCtx != null,
-                        memoryUpdated = memCtx != null,
-                        traceId = requestTraceId
-                    )
+                val effectiveProductHint = activeProduct.ifBlank {
+                    ExternalReplyQualityGuard.extractCleanProductCandidate(cleanMessage)
                 }
-
-                val outboundMessage = preEval.rewrittenOutboundQuery?.takeIf { it.isNotBlank() } ?: effectiveDownstreamMessage
+                val outboundMessage = effectiveDownstreamMessage
                 if (isWebhookActive && serverConfig != null && webhookClient != null) {
                     evaluated += "خادم Webhook"
                     val msg = buildIncomingMessage(request, outboundMessage)
@@ -764,8 +454,8 @@ class UnifiedSmartReplyService internal constructor(
                         successCategory = ReplySourceCategory.WEBHOOK,
                         isSmartAdvisorEndpoint = isSaEndpoint,
                         userMessage = cleanMessage,
-                        activeProduct = preEval.activeProductHint.ifBlank { activeProduct },
-                        followUpKind = preEval.followUpKind,
+                        activeProduct = effectiveProductHint,
+                        followUpKind = ExternalReplyQualityGuard.FollowUpKind.NONE,
                         contextWindowPairs = aiSettings.contextWindowPairs,
                         isSandbox = request.isSandbox,
                         evaluated = evaluated,
@@ -793,8 +483,8 @@ class UnifiedSmartReplyService internal constructor(
                         successCategory = ReplySourceCategory.SMART_ADVISOR,
                         isSmartAdvisorEndpoint = true,
                         userMessage = cleanMessage,
-                        activeProduct = preEval.activeProductHint.ifBlank { activeProduct },
-                        followUpKind = preEval.followUpKind,
+                        activeProduct = effectiveProductHint,
+                        followUpKind = ExternalReplyQualityGuard.FollowUpKind.NONE,
                         contextWindowPairs = aiSettings.contextWindowPairs,
                         isSandbox = request.isSandbox,
                         evaluated = evaluated,
@@ -806,47 +496,21 @@ class UnifiedSmartReplyService internal constructor(
             }
         }
 
-        val err = lastAiOutcome?.redactedError ?: directAiError
         val noMatchText = if (request.isSandbox) {
-            if (err != null) "تعذر توليد رد من الذكاء الاصطناعي ($err)." else "لم تطابق الرسالة أي قاعدة أو قائمة أو خدمة ذكية أو خادم نشط حالياً."
+            "لم تطابق الرسالة أي قاعدة أو قائمة أو خدمة ذكية أو خادم نشط حالياً."
         } else {
             ""
-        }
-        val finalClassification = lastAiOutcome?.processingClassification ?: err?.let {
-            MessageProcessingClassification(
-                status = if (lastAiOutcome?.engineFailureCategory == EngineFailureCategory.TIMEOUT) {
-                    MessageProcessingStatus.TIMEOUT
-                } else {
-                    MessageProcessingStatus.SERVICE_ERROR
-                },
-                failureReason = it,
-                source = lastAiOutcome?.activeEngine ?: aiSettings.provider.name
-            )
         }
         return Decision(
             matched = false,
             replyText = noMatchText,
             displayReplyText = noMatchText,
-            sourceLabel = if (err != null) ReplySourceCategory.ERROR.labelAr else ReplySourceCategory.NO_MATCH.labelAr,
-            sourceCategory = if (err != null) ReplySourceCategory.ERROR else ReplySourceCategory.NO_MATCH,
+            sourceLabel = ReplySourceCategory.NO_MATCH.labelAr,
+            sourceCategory = ReplySourceCategory.NO_MATCH,
             evaluatedPath = evaluated,
             latencyMs = elapsed(startMs),
             conversationKey = resolvedConvKey,
-            usedSmartCollaboration = usedSmartCollab,
-            usedNewApi = lastAiOutcome?.usedNewApi == true,
-            switchedToQwen = lastAiOutcome?.switchedToQwen == true,
-            calledSmartAdvisor = lastAiOutcome?.calledSmartAdvisor == true,
-            calledWebhook = lastAiOutcome?.calledWebhook == true,
-            saToolReason = lastAiOutcome?.saToolReason.orEmpty(),
-            webhookToolReason = lastAiOutcome?.webhookToolReason.orEmpty(),
-            webhookDataSnippet = lastAiOutcome?.webhookDataSnippet.orEmpty(),
-            webhookStatusCode = lastAiOutcome?.webhookStatusCode,
-            invokedTools = lastAiOutcome?.invokedTools.orEmpty(),
-            toolRoundsUsed = lastAiOutcome?.toolRoundsUsed ?: 0,
-            stageLatenciesMs = lastAiOutcome?.stageLatenciesMs.orEmpty(),
-            redactedError = err,
-            processingClassification = finalClassification,
-            traceId = lastAiOutcome?.traceId?.ifBlank { requestTraceId } ?: requestTraceId
+            traceId = requestTraceId
         )
     }
 
@@ -1057,13 +721,31 @@ class UnifiedSmartReplyService internal constructor(
                                 parsed.replyText.ifBlank { parsed.categoryCard?.buildCaption(parsed.storeName).orEmpty() }
                             else -> parsed.replyText
                         }
-                        val guarded = ExternalReplyQualityGuard.guardExternalPayload(
-                            userMessage = userMessage,
-                            activeProduct = activeProduct,
-                            followUpKind = followUpKind,
-                            rawReplyText = candidateRawText,
-                            parsedPayload = parsed
-                        )
+                        val guarded = if (isSandbox) {
+                            ExternalReplyQualityGuard.guardExternalPayload(
+                                userMessage = userMessage,
+                                activeProduct = activeProduct,
+                                followUpKind = followUpKind,
+                                rawReplyText = candidateRawText,
+                                parsedPayload = parsed
+                            )
+                        } else {
+                            val inspection = ExternalReplyQualityGuard.inspectExternalPayload(
+                                userMessage = userMessage,
+                                activeProduct = activeProduct,
+                                rawReplyText = candidateRawText,
+                                parsedPayload = parsed
+                            )
+                            if (!inspection.isValid) {
+                                logExternalInspectionWarning(traceId, inspection)
+                            }
+                            ExternalReplyQualityGuard.ExternalPayloadEvaluation(
+                                replyText = candidateRawText,
+                                suppressedProductCard = false,
+                                suppressedCategoryCard = false,
+                                repairReason = inspection.anomalyReason
+                            )
+                        }
                         if (!guarded.suppressedProductCard && !guarded.suppressedCategoryCard) {
                             val shownIds = parsed.products.mapNotNull { it.productId }
                             if (shownIds.isNotEmpty()) {
@@ -1076,20 +758,24 @@ class UnifiedSmartReplyService internal constructor(
 
                         if (!guarded.suppressedProductCard && isProductImageCandidate && parsed.selectedProduct != null) {
                             val currentAiSettings = aiSettingsPrefs.current()
-                            val caption = AiReplyTemplateFormatter.applyTemplates(
-                                SensitiveDataRedactor.scrub(
-                                    parsed.selectedProduct.buildCaption(),
-                                    secretVault
-                                ),
-                                currentAiSettings
+                            val scrubbedCaption = SensitiveDataRedactor.scrub(
+                                parsed.selectedProduct.buildCaption(),
+                                secretVault
                             )
-                            val fallbackText = AiReplyTemplateFormatter.applyTemplates(
-                                SensitiveDataRedactor.scrub(
-                                    parsed.replyText.ifBlank { parsed.selectedProduct.buildTextFallbackReply() },
-                                    secretVault
-                                ),
-                                currentAiSettings
+                            val caption = if (isSandbox) {
+                                AiReplyTemplateFormatter.applyTemplates(scrubbedCaption, currentAiSettings)
+                            } else {
+                                scrubbedCaption
+                            }
+                            val scrubbedFallback = SensitiveDataRedactor.scrub(
+                                parsed.replyText.ifBlank { parsed.selectedProduct.buildTextFallbackReply() },
+                                secretVault
                             )
+                            val fallbackText = if (isSandbox) {
+                                AiReplyTemplateFormatter.applyTemplates(scrubbedFallback, currentAiSettings)
+                            } else {
+                                scrubbedFallback
+                            }
                             if (isSandbox) {
                                 conversationMemoryManager?.commitAssistantTurnImmediately(
                                     conversationKey = conversationKey,
@@ -1133,10 +819,12 @@ class UnifiedSmartReplyService internal constructor(
                             if (isCatImageCard) parsed.categoryCard?.buildCaption(parsed.storeName).orEmpty() else ""
                         }
                         if (resolvedSkillText.isNotBlank()) {
-                            val scrubbed = AiReplyTemplateFormatter.applyTemplates(
-                                SensitiveDataRedactor.scrub(resolvedSkillText, secretVault),
-                                aiSettingsPrefs.current()
-                            )
+                            val scrubbedRaw = SensitiveDataRedactor.scrub(resolvedSkillText, secretVault)
+                            val scrubbed = if (isSandbox) {
+                                AiReplyTemplateFormatter.applyTemplates(scrubbedRaw, aiSettingsPrefs.current())
+                            } else {
+                                scrubbedRaw
+                            }
                             if (isSandbox) {
                                 conversationMemoryManager?.commitAssistantTurnImmediately(
                                     conversationKey = conversationKey,
@@ -1178,17 +866,37 @@ class UnifiedSmartReplyService internal constructor(
 
                 val reply = VariableEngine.extractReply(result.body, replyKey)
                 if (!reply.isNullOrBlank()) {
-                    val guarded = ExternalReplyQualityGuard.guardExternalPayload(
-                        userMessage = userMessage,
-                        activeProduct = activeProduct,
-                        followUpKind = followUpKind,
-                        rawReplyText = reply,
-                        parsedPayload = null
-                    )
-                    val scrubbed = AiReplyTemplateFormatter.applyTemplates(
-                        SensitiveDataRedactor.scrub(guarded.replyText, secretVault),
-                        aiSettingsPrefs.current()
-                    )
+                    val guarded = if (isSandbox) {
+                        ExternalReplyQualityGuard.guardExternalPayload(
+                            userMessage = userMessage,
+                            activeProduct = activeProduct,
+                            followUpKind = followUpKind,
+                            rawReplyText = reply,
+                            parsedPayload = null
+                        )
+                    } else {
+                        val inspection = ExternalReplyQualityGuard.inspectExternalPayload(
+                            userMessage = userMessage,
+                            activeProduct = activeProduct,
+                            rawReplyText = reply,
+                            parsedPayload = null
+                        )
+                        if (!inspection.isValid) {
+                            logExternalInspectionWarning(traceId, inspection)
+                        }
+                        ExternalReplyQualityGuard.ExternalPayloadEvaluation(
+                            replyText = reply,
+                            suppressedProductCard = false,
+                            suppressedCategoryCard = false,
+                            repairReason = inspection.anomalyReason
+                        )
+                    }
+                    val scrubbedRaw = SensitiveDataRedactor.scrub(guarded.replyText, secretVault)
+                    val scrubbed = if (isSandbox) {
+                        AiReplyTemplateFormatter.applyTemplates(scrubbedRaw, aiSettingsPrefs.current())
+                    } else {
+                        scrubbedRaw
+                    }
                     if (isSandbox) {
                         conversationMemoryManager?.commitAssistantTurnImmediately(
                             conversationKey = conversationKey,
@@ -1317,6 +1025,33 @@ class UnifiedSmartReplyService internal constructor(
             fallbackTriggered = decision.switchedToQwen,
             anomalies = anomalies,
             isVerboseStep = outcome == DiagnosticOutcome.SUCCESS && anomalies.isEmpty()
+        )
+    }
+
+    private fun logExternalInspectionWarning(
+        traceId: String,
+        inspection: ExternalReplyQualityGuard.ExternalPayloadInspection
+    ) {
+        val anomalies = buildList {
+            if (inspection.anomalyReason == "blocked_irrelevant_search_results" ||
+                inspection.anomalyReason == "repaired_currency_question_reply" ||
+                inspection.anomalyReason == "repaired_return_policy_reply" ||
+                inspection.anomalyReason == "blocked_soap_dish_mismatch"
+            ) {
+                add(DiagnosticAnomaly.REPLY_QUESTION_MISMATCH)
+            } else {
+                add(DiagnosticAnomaly.INVALID_REPLY)
+            }
+        }
+        diagnosticLogger.logTrace(
+            traceId = traceId,
+            operationType = "external_reply_quality_audit",
+            stage = DiagnosticStage.STAGE_10_REPLY_COMPOSED,
+            outcome = DiagnosticOutcome.UNKNOWN,
+            category = DiagnosticCategory.REPLY_ANOMALY,
+            errorCode = inspection.anomalyReason,
+            description = "تم رصد ملاحظة جودة على رد WordPress وتمرير الرد الأصلي كما هو: ${inspection.warnings.joinToString(", ")}",
+            anomalies = anomalies
         )
     }
 
