@@ -270,7 +270,7 @@ class AutoReplyAccessibilityService : AccessibilityService() {
             ?: runCatching { rootInActiveWindow }.getOrNull()
             ?: root
         val sendNode = findSendButtonNode(refreshedRoot)
-        if (sendNode != null && sendNode.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+        if (sendNode != null && performRobustClick(sendNode)) {
             coordinatorOverride.markServiceActivity()
             // I6: Update sendState = SEND_SENT & STATE_COMPLETED ONLY upon successful Accessibility send
             if (pending.msgKey.isNotBlank()) {
@@ -281,6 +281,48 @@ class AutoReplyAccessibilityService : AccessibilityService() {
             return true
         }
         return false
+    }
+
+    private suspend fun performRobustClick(node: AccessibilityNodeInfo): Boolean {
+        val directClicked = runCatching {
+            node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }.getOrDefault(false)
+        if (directClicked) return true
+
+        if (activeInstance !== this@AutoReplyAccessibilityService) return false
+        val rect = Rect()
+        runCatching { node.getBoundsInScreen(rect) }
+        if (rect.isEmpty || rect.width() <= 0 || rect.height() <= 0) return false
+
+        val tapPath = Path().apply {
+            moveTo(rect.exactCenterX(), rect.exactCenterY())
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 60L))
+            .build()
+
+        return withTimeoutOrNull(1_000L) {
+            suspendCancellableCoroutine<Boolean> { cont ->
+                val dispatched = runCatching {
+                    dispatchGesture(
+                        gesture,
+                        object : GestureResultCallback() {
+                            override fun onCompleted(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(true)
+                            }
+
+                            override fun onCancelled(gestureDescription: GestureDescription?) {
+                                if (cont.isActive) cont.resume(false)
+                            }
+                        },
+                        null
+                    )
+                }.getOrDefault(false)
+                if (!dispatched && cont.isActive) {
+                    cont.resume(false)
+                }
+            }
+        } ?: false
     }
 
     fun sendReply(
@@ -484,9 +526,7 @@ class AutoReplyAccessibilityService : AccessibilityService() {
         val attachNode = findByViewId(startRoot, ATTACH_VIEW_ID_FRAGMENTS)
             ?: findByText(startRoot, ATTACH_LABEL_KEYWORDS)
 
-        val attachClicked = runCatching {
-            attachNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-        }.getOrDefault(false)
+        val attachClicked = attachNode != null && performRobustClick(attachNode)
         if (!attachClicked) {
             return failPreSend("تعذر النقر على زر المرفقات")
         }
@@ -497,13 +537,21 @@ class AutoReplyAccessibilityService : AccessibilityService() {
         val galleryRoot = rootProvider() ?: startRoot
         val galleryNode = findByText(
             galleryRoot,
-            listOf("gallery", "photos", "المعرض", "معرض", "صور")
+            listOf(
+                "gallery",
+                "photos & videos",
+                "photos",
+                "المعرض",
+                "معرض",
+                "الصور والفيديوهات",
+                "صور وفيديوهات",
+                "الوسائط",
+                "صور"
+            )
         ) ?: findByViewId(galleryRoot, listOf("gallery", "pick_from_gallery", "photos"))
 
         val pickerRoot: AccessibilityNodeInfo = if (galleryNode != null) {
-            val galleryClicked = runCatching {
-                galleryNode.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-            }.getOrDefault(false)
+            val galleryClicked = performRobustClick(galleryNode)
             if (!galleryClicked) {
                 return failPreSend("تعذر فتح المعرض لاختيار صورة المنتج")
             }
@@ -520,9 +568,7 @@ class AutoReplyAccessibilityService : AccessibilityService() {
         // Step 3: Select image thumbnail (supports multi-product distinct indices) -> IMAGE_SELECTED
         val mediaCandidates = collectMediaThumbnailNodes(pickerRoot)
         val mediaNode = mediaCandidates.getOrNull(thumbnailIndex) ?: mediaCandidates.firstOrNull()
-        val mediaClicked = runCatching {
-            mediaNode?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true
-        }.getOrDefault(false)
+        val mediaClicked = mediaNode != null && performRobustClick(mediaNode)
         if (!mediaClicked) {
             return failPreSend("تعذر اختيار صورة المنتج من المعرض")
         }
@@ -572,7 +618,7 @@ class AutoReplyAccessibilityService : AccessibilityService() {
             recordState(ImageDeliveryState.SENDING)
         }
         val clickAttempt = runCatching {
-            sendButton.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            performRobustClick(sendButton)
         }
         if (clickAttempt.isFailure) {
             return if (isPrimaryItem) {
@@ -686,48 +732,6 @@ class AutoReplyAccessibilityService : AccessibilityService() {
             runCatching { windowsProvider() }.getOrDefault(emptyList()).forEach { addUnique(it) }
             if (out.isEmpty()) addUnique(fallback)
             return out
-        }
-
-        suspend fun performRobustClick(node: AccessibilityNodeInfo): Boolean {
-            val directClicked = runCatching {
-                node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            }.getOrDefault(false)
-            if (directClicked) return true
-
-            if (activeInstance !== this@AutoReplyAccessibilityService) return false
-            val rect = Rect()
-            runCatching { node.getBoundsInScreen(rect) }
-            if (rect.isEmpty || rect.width() <= 0 || rect.height() <= 0) return false
-
-            val tapPath = Path().apply {
-                moveTo(rect.exactCenterX(), rect.exactCenterY())
-            }
-            val gesture = GestureDescription.Builder()
-                .addStroke(GestureDescription.StrokeDescription(tapPath, 0L, 60L))
-                .build()
-
-            return withTimeoutOrNull(1_000L) {
-                suspendCancellableCoroutine<Boolean> { cont ->
-                    val dispatched = runCatching {
-                        dispatchGesture(
-                            gesture,
-                            object : GestureResultCallback() {
-                                override fun onCompleted(gestureDescription: GestureDescription?) {
-                                    if (cont.isActive) cont.resume(true)
-                                }
-
-                                override fun onCancelled(gestureDescription: GestureDescription?) {
-                                    if (cont.isActive) cont.resume(false)
-                                }
-                            },
-                            null
-                        )
-                    }.getOrDefault(false)
-                    if (!dispatched && cont.isActive) {
-                        cont.resume(false)
-                    }
-                }
-            } ?: false
         }
 
         suspend fun enterQuickReplyCommand(

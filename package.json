@@ -1,0 +1,13 @@
+{
+  "name": "automate-ai-android",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "AutoMate AI Android (Gradle/Kotlin) workspace preview companion for AI Studio",
+  "scripts": {
+    "dev": "node preview-server.mjs",
+    "start": "node preview-server.mjs",
+    "build": "node --check preview-server.mjs",
+    "lint": "node --check preview-server.mjs"
+  }
+}

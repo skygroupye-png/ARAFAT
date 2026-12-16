@@ -171,6 +171,19 @@ class NotificationCoordinator internal constructor(
         )
     }
 
+    private fun recordPreSendEchoByKey(
+        convKey: String,
+        legacyConvKey: String? = null,
+        replyText: String,
+        packageName: String = ""
+    ) {
+        val now = clockMs()
+        conversationGuardState.recordPreSendEcho(convKey, replyText, now, packageName)
+        if (!legacyConvKey.isNullOrBlank() && legacyConvKey != convKey) {
+            conversationGuardState.recordPreSendEcho(legacyConvKey, replyText, now, packageName)
+        }
+    }
+
     private fun recordOutgoingReplyByKey(
         convKey: String,
         legacyConvKey: String? = null,
@@ -505,7 +518,10 @@ class NotificationCoordinator internal constructor(
             contentSendInvoker = payload.contentSendInvoker,
             rawTitle = payload.rawTitle,
             phone = payload.phone,
-            groupName = payload.groupName
+            groupName = payload.groupName,
+            onPreDispatchEcho = { text ->
+                recordPreSendEchoByKey(convKey, legacyConvKey, text, payload.packageName)
+            }
         )
 
         return when (val outcome = autoReplyEngine.processIncomingMessage(incomingForEngine, skipPreChecks = true)) {
@@ -623,6 +639,12 @@ class NotificationCoordinator internal constructor(
         val currentAiSettings = aiSettingsPrefs?.current()
         if (preEval.shortCircuitReply != null) {
             val shortCircuitText = AiReplyTemplateFormatter.applyTemplates(preEval.shortCircuitReply, currentAiSettings)
+            recordPreSendEchoByKey(
+                convKey = convKey,
+                legacyConvKey = conversationKey(payload.packageName, payload.senderName),
+                replyText = shortCircuitText,
+                packageName = payload.packageName
+            )
             val sendOutcome = replyDispatcher.dispatchReply(
                 msgKey = msgKey,
                 targetPackage = payload.packageName,
@@ -808,6 +830,12 @@ class NotificationCoordinator internal constructor(
                         emptyList()
                     }
 
+                    recordPreSendEchoByKey(
+                        convKey = convKey,
+                        legacyConvKey = conversationKey(payload.packageName, payload.senderName),
+                        replyText = loggedReply,
+                        packageName = payload.packageName
+                    )
                     val sendOutcome = when {
                         selectedProduct != null -> replyDispatcher.dispatchProductReply(
                             msgKey = msgKey,

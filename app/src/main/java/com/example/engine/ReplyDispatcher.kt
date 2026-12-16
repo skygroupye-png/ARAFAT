@@ -124,11 +124,17 @@ class ReplyDispatcher private constructor(
                     orderedProducts.isNotEmpty())
             )
 
+        val accessibilityReady = isAccessibilityReadyForHandoff(useAccessibilityFallback, contentSendInvoker)
         if (!allowsImageDelivery ||
             primaryProduct == null ||
-            !useAccessibilityFallback ||
+            !accessibilityReady ||
             contentIntent == null
         ) {
+            val fallbackLabel = if (allowsImageDelivery && primaryProduct != null && !accessibilityReady && replyAction != null) {
+                "$directMethodLabel-TextFallback"
+            } else {
+                directMethodLabel
+            }
             return dispatchReply(
                 msgKey = msgKey,
                 targetPackage = targetPackage,
@@ -136,8 +142,8 @@ class ReplyDispatcher private constructor(
                 replyText = resolvedTextFallback,
                 replyAction = replyAction,
                 contentIntent = contentIntent,
-                useAccessibilityFallback = useAccessibilityFallback,
-                directMethodLabel = directMethodLabel,
+                useAccessibilityFallback = accessibilityReady,
+                directMethodLabel = fallbackLabel,
                 accessibilityMethodLabel = accessibilityTextMethodLabel,
                 directSendInvoker = directSendInvoker,
                 contentSendInvoker = contentSendInvoker
@@ -265,6 +271,7 @@ class ReplyDispatcher private constructor(
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_HANDOFF)
             }
             runCatching { pendingReplyCoordinator.markServiceActivity() }
+            com.example.service.AutoReplyAccessibilityService.activeInstance?.triggerPendingCheck(targetPackage)
             return SendOutcome.Sent(accessibilityImageMethodLabel, isHandoff = true)
         }
 
@@ -349,13 +356,23 @@ class ReplyDispatcher private constructor(
                 ).orEmpty()
             }
 
+        val accessibilityReady = isAccessibilityReadyForHandoff(useAccessibilityFallback, contentSendInvoker)
         if (categoryCard == null ||
             !cardTemplate.showCategoryCard ||
             !cardTemplate.showCategoryImage ||
             !categoryCard.canSendAsImage() ||
-            !useAccessibilityFallback ||
+            !accessibilityReady ||
             contentIntent == null
         ) {
+            val wantsImage = categoryCard != null &&
+                cardTemplate.showCategoryCard &&
+                cardTemplate.showCategoryImage &&
+                categoryCard.canSendAsImage()
+            val fallbackLabel = if (wantsImage && !accessibilityReady && replyAction != null) {
+                "$directMethodLabel-TextFallback"
+            } else {
+                directMethodLabel
+            }
             return dispatchReply(
                 msgKey = msgKey,
                 targetPackage = targetPackage,
@@ -363,8 +380,8 @@ class ReplyDispatcher private constructor(
                 replyText = resolvedTextFallback,
                 replyAction = replyAction,
                 contentIntent = contentIntent,
-                useAccessibilityFallback = useAccessibilityFallback,
-                directMethodLabel = directMethodLabel,
+                useAccessibilityFallback = accessibilityReady,
+                directMethodLabel = fallbackLabel,
                 accessibilityMethodLabel = accessibilityTextMethodLabel,
                 directSendInvoker = directSendInvoker,
                 contentSendInvoker = contentSendInvoker
@@ -442,7 +459,7 @@ class ReplyDispatcher private constructor(
             if (contentSendInvoker != null) {
                 contentSendInvoker.invoke(contentIntent)
             } else {
-                contentIntent.send()
+                sendContentIntentSafely(contentIntent)
             }
         }
 
@@ -451,6 +468,7 @@ class ReplyDispatcher private constructor(
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_HANDOFF)
             }
             runCatching { pendingReplyCoordinator.markServiceActivity() }
+            com.example.service.AutoReplyAccessibilityService.activeInstance?.triggerPendingCheck(targetPackage)
             return SendOutcome.Sent(accessibilityImageMethodLabel, isHandoff = true)
         }
 
@@ -528,8 +546,9 @@ class ReplyDispatcher private constructor(
             .let { if (it == "[صورة]") "" else it }
             .ifBlank { cleanCaption }
 
-        if (!useAccessibilityFallback || contentIntent == null) {
-            if (resolvedTextFallback.isNotBlank()) {
+        val accessibilityReady = isAccessibilityReadyForHandoff(useAccessibilityFallback, contentSendInvoker)
+        if (!accessibilityReady || contentIntent == null) {
+            if (resolvedTextFallback.isNotBlank() && replyAction != null) {
                 return dispatchReply(
                     msgKey = msgKey,
                     targetPackage = targetPackage,
@@ -537,7 +556,7 @@ class ReplyDispatcher private constructor(
                     replyText = resolvedTextFallback,
                     replyAction = replyAction,
                     contentIntent = contentIntent,
-                    useAccessibilityFallback = useAccessibilityFallback,
+                    useAccessibilityFallback = false,
                     directMethodLabel = "$directMethodLabel-TextFallback",
                     accessibilityMethodLabel = "$accessibilityTextMethodLabel-TextFallback",
                     directSendInvoker = directSendInvoker,
@@ -547,7 +566,13 @@ class ReplyDispatcher private constructor(
             if (msgKey.isNotBlank()) {
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_FAILED_CONFIRMED)
             }
-            return SendOutcome.FailedConfirmed("إرسال الصور التلقائي عبر واتساب يتطلب تفعيل إمكانية الوصول")
+            return SendOutcome.FailedConfirmed(
+                if (!useAccessibilityFallback) {
+                    "إرسال الصور التلقائي عبر واتساب يتطلب تفعيل إمكانية الوصول"
+                } else {
+                    "خدمة إمكانية الوصول (Accessibility) غير مفعلة أو غير متصلة"
+                }
+            )
         }
 
         val cacheManager = productImageCacheManager
@@ -626,7 +651,7 @@ class ReplyDispatcher private constructor(
             if (contentSendInvoker != null) {
                 contentSendInvoker.invoke(contentIntent)
             } else {
-                contentIntent.send()
+                sendContentIntentSafely(contentIntent)
             }
         }
 
@@ -635,6 +660,7 @@ class ReplyDispatcher private constructor(
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_HANDOFF)
             }
             runCatching { pendingReplyCoordinator.markServiceActivity() }
+            com.example.service.AutoReplyAccessibilityService.activeInstance?.triggerPendingCheck(targetPackage)
             return SendOutcome.Sent(accessibilityImageMethodLabel, isHandoff = true)
         }
 
@@ -725,7 +751,7 @@ class ReplyDispatcher private constructor(
             return SendOutcome.FailedConfirmed("الرد السريع (/) متاح فقط في واتساب (الحزمة: $targetPackage)")
         }
 
-        if (!useAccessibilityFallback || contentIntent == null) {
+        if (!isAccessibilityReadyForHandoff(useAccessibilityFallback, contentSendInvoker) || contentIntent == null) {
             pendingReplyCoordinator.recordDeliveryState(msgKey, ImageDeliveryState.FAILED)
             if (msgKey.isNotBlank()) {
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_FAILED_CONFIRMED)
@@ -868,12 +894,17 @@ class ReplyDispatcher private constructor(
         }
 
         // Accessibility fallback is ONLY attempted when DirectReply was unavailable OR FAILED_CONFIRMED (at most once)
-        if (!useAccessibilityFallback || contentIntent == null) {
+        val accessibilityReady = isAccessibilityReadyForHandoff(useAccessibilityFallback, contentSendInvoker)
+        if (!accessibilityReady || contentIntent == null) {
             if (msgKey.isNotBlank()) {
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_FAILED_CONFIRMED)
             }
             return SendOutcome.FailedConfirmed(
-                directFailureError ?: "لا توجد وسيلة إرسال متاحة"
+                directFailureError ?: if (useAccessibilityFallback && contentIntent != null) {
+                    "خدمة إمكانية الوصول (Accessibility) غير مفعلة أو غير متصلة"
+                } else {
+                    "لا توجد وسيلة إرسال متاحة"
+                }
             )
         }
 
@@ -902,6 +933,7 @@ class ReplyDispatcher private constructor(
                 idempotencyGuard.updateSendState(msgKey, DedupKeyEntity.SEND_HANDOFF)
             }
             runCatching { pendingReplyCoordinator.markServiceActivity() }
+            com.example.service.AutoReplyAccessibilityService.activeInstance?.triggerPendingCheck(targetPackage)
             return SendOutcome.Sent(accessibilityMethodLabel, isHandoff = true)
         }
 
@@ -926,6 +958,22 @@ class ReplyDispatcher private constructor(
                 fallbackErr.message ?: fallbackErr::class.java.simpleName
             )
         }
+    }
+
+    private fun isAccessibilityReadyForHandoff(
+        useAccessibilityFallback: Boolean,
+        contentSendInvoker: ((PendingIntent) -> Unit)?
+    ): Boolean {
+        if (!useAccessibilityFallback) return false
+        if (contentSendInvoker != null) return true
+        if (pendingReplyCoordinator.connectionStatus.value.isAccessibilityConnected ||
+            com.example.service.AutoReplyAccessibilityService.activeInstance != null
+        ) {
+            return true
+        }
+        return runCatching {
+            com.example.service.ServiceStatusHelper.inspectPermissions(context).isAccessibilityEnabled
+        }.getOrDefault(false)
     }
 
     private fun sendContentIntentSafely(contentIntent: PendingIntent) {

@@ -99,7 +99,26 @@ object NotificationEventClassifier {
         )
     }
 
+    private val SYSTEM_IGNORED_PACKAGES = setOf(
+        "com.android.systemui",
+        "android",
+        "com.android.settings",
+        "com.android.vending",
+        "com.google.android.gms",
+        "com.android.phone",
+        "com.android.providers.downloads"
+    )
+
     fun classify(input: NotificationEventInput): NotificationEventDecision {
+        val pkg = input.packageName.trim().lowercase()
+        if (pkg in SYSTEM_IGNORED_PACKAGES) {
+            return NotificationEventDecision(
+                action = NotificationFilterAction.SKIP,
+                eventType = NotificationEventType.STATUS_OR_STORY,
+                reasonCode = "system_package_ignored",
+                reasonAr = "تم تجاهل إشعار نظام غير متعلق بالمحادثات"
+            )
+        }
         val channel = input.channelId?.trim().orEmpty()
         val tag = input.sbnTag?.trim().orEmpty()
         val category = input.category?.trim().orEmpty()

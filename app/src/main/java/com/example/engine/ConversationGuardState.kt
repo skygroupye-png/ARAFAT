@@ -17,14 +17,46 @@ internal class ConversationGuardState {
 
     private val lastSentReplies = ConcurrentHashMap<String, SentEcho>()
     private val lastReplyTimestamps = ConcurrentHashMap<String, Long>()
+    private val recentPackageEchoes = ConcurrentHashMap<String, MutableList<SentEcho>>()
 
-    fun recordSent(convKey: String, replyText: String, timestampMs: Long) {
+    fun recordPreSendEcho(
+        convKey: String,
+        replyText: String,
+        timestampMs: Long,
+        packageName: String = ""
+    ) {
+        if (convKey.isBlank()) return
+        val echo = buildSentEcho(replyText, timestampMs) ?: return
+        lastSentReplies[convKey] = echo
+        val cleanPkg = packageName.trim().lowercase().ifBlank {
+            convKey.substringBefore('|').substringBefore(':').trim().lowercase()
+        }
+        if (cleanPkg.isNotEmpty()) {
+            val list = recentPackageEchoes.getOrPut(cleanPkg) { mutableListOf() }
+            synchronized(list) {
+                list.removeAll { timestampMs - it.timestampMs > FAST_PACKAGE_ECHO_WINDOW_MS }
+                list.add(echo)
+                if (list.size > 15) {
+                    list.removeAt(0)
+                }
+            }
+        }
+    }
+
+    fun recordSent(
+        convKey: String,
+        replyText: String,
+        timestampMs: Long,
+        packageName: String = ""
+    ) {
         if (convKey.isBlank()) return
         lastReplyTimestamps[convKey] = timestampMs
-        val echo = buildSentEcho(replyText, timestampMs)
-        if (echo != null) {
-            lastSentReplies[convKey] = echo
-        }
+        recordPreSendEcho(
+            convKey = convKey,
+            replyText = replyText,
+            timestampMs = timestampMs,
+            packageName = packageName
+        )
     }
 
     suspend fun isRecentEcho(
@@ -41,11 +73,46 @@ internal class ConversationGuardState {
             ?: legacyConvKey?.let { lastSentReplies[it] }
             ?: hydrateFromDb(convKey, fetchLatestFromDb)
 
-        if (cached == null) return false
-        val elapsed = nowMs - cached.timestampMs
-        if (elapsed !in 0L..windowMs) return false
-        return cached.normalizedText == normalizedIncoming ||
+        if (cached != null) {
+            val elapsed = nowMs - cached.timestampMs
+            if (elapsed in 0L..windowMs && matchesEchoText(cached, normalizedIncoming)) {
+                return true
+            }
+        }
+
+        // Fast fallback for immediate DirectReply notification updates (< 4s) even if Android
+        // changed notification title/count formatting on the echo SBN
+        val cleanPkg = convKey.substringBefore('|').substringBefore(':').trim().lowercase()
+        val pkgList = if (cleanPkg.isNotEmpty()) recentPackageEchoes[cleanPkg] else null
+        if (pkgList != null) {
+            synchronized(pkgList) {
+                pkgList.removeAll { nowMs - it.timestampMs > FAST_PACKAGE_ECHO_WINDOW_MS }
+                if (pkgList.any { (nowMs - it.timestampMs) in 0L..FAST_PACKAGE_ECHO_WINDOW_MS && matchesEchoText(it, normalizedIncoming) }) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
+    private fun matchesEchoText(cached: SentEcho, normalizedIncoming: String): Boolean {
+        if (cached.normalizedText == normalizedIncoming ||
             (cached.normalizedCaption.isNotEmpty() && cached.normalizedCaption == normalizedIncoming)
+        ) {
+            return true
+        }
+        val cleanPrefix = normalizedIncoming
+            .removeSuffix("...")
+            .removeSuffix("…")
+            .trim()
+        if (cleanPrefix.length >= 16 &&
+            (cleanPrefix.length < normalizedIncoming.length) &&
+            (cached.normalizedText.startsWith(cleanPrefix) ||
+                (cached.normalizedCaption.isNotEmpty() && cached.normalizedCaption.startsWith(cleanPrefix)))
+        ) {
+            return true
+        }
+        return false
     }
 
     suspend fun isCooldownActive(
@@ -73,6 +140,7 @@ internal class ConversationGuardState {
     fun clearRamCache() {
         lastSentReplies.clear()
         lastReplyTimestamps.clear()
+        recentPackageEchoes.clear()
     }
 
     private suspend fun hydrateFromDb(
@@ -101,8 +169,11 @@ internal class ConversationGuardState {
         val cleanFull = NotificationCoordinator.normalizeForComparison(replyText)
         if (cleanFull.isEmpty()) return null
         val strippedPrefix = replyText
+            .replace(Regex("""^\[صور منتجات \(\d+\)\]\n?"""), "")
             .removePrefix("[صورة منتج]\n")
             .removePrefix("[صورة منتج]")
+            .removePrefix("[صورة تصنيف]\n")
+            .removePrefix("[صورة تصنيف]")
             .removePrefix("[صورة] ")
             .removePrefix("[صورة]")
         val cleanCaption = NotificationCoordinator.normalizeForComparison(strippedPrefix)
@@ -111,5 +182,9 @@ internal class ConversationGuardState {
             normalizedCaption = if (cleanCaption != cleanFull) cleanCaption else "",
             timestampMs = timestampMs
         )
+    }
+
+    companion object {
+        private const val FAST_PACKAGE_ECHO_WINDOW_MS = 4_000L
     }
 }

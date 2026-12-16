@@ -137,7 +137,11 @@ class AutoReplyNotificationListenerService : NotificationListenerService() {
                 } else {
                     rawTitleSelf
                 }
-                val phoneSelf = extractPhoneIfPresent(rawTitleSelf)
+                val selfMeta = NotificationMetadataExtractor.extract(
+                    sbn = sbn,
+                    rawTitle = rawTitleSelf
+                )
+                val phoneSelf = selfMeta.phoneNumber.ifBlank { extractPhoneIfPresent(rawTitleSelf) }
                 serviceScope.launch {
                     runCatching {
                         notificationCoordinator.onSelfOutgoingNotification(

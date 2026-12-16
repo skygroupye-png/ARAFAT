@@ -18,9 +18,16 @@ object ReplyQualityGuard {
     private val URL_TOKEN_REGEX = Regex("""https?://[^\s)\]>]+""")
     private val HTML_TAG_REGEX = Regex("""</?(?:p|div|span|strong|b|em|i|ul|ol|li|h[1-6]|br)\b[^>]*>""", RegexOption.IGNORE_CASE)
 
+    private val CODE_FENCE_LINE_REGEX = Regex("""(?im)^\s*```[a-z0-9_-]*\s*$""")
+
     fun formatForWhatsApp(rawReply: String): String {
         if (rawReply.isBlank()) return ""
         var text = rawReply.trim()
+
+        // Strip leaked markdown code fences (e.g., ```json ... ```)
+        text = CODE_FENCE_LINE_REGEX.replace(text, "")
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
 
         // Strip common leftover HTML tags cleanly
         text = text

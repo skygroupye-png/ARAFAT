@@ -36,7 +36,8 @@ data class IncomingNotificationMessage(
     val contentSendInvoker: ((PendingIntent) -> Unit)? = null,
     val rawTitle: String = senderName,
     val phone: String = "",
-    val groupName: String? = null
+    val groupName: String? = null,
+    val onPreDispatchEcho: ((String) -> Unit)? = null
 )
 
 sealed class LocalOutcome {
@@ -404,6 +405,8 @@ class AutoReplyEngine internal constructor(
             )
 
         if (shouldDispatchProductImages) {
+            val preEchoText = decision.displayReplyText.ifBlank { textContent }
+            if (preEchoText.isNotBlank()) incoming.onPreDispatchEcho?.invoke(preEchoText)
             finalOutcome = replyDispatcher.dispatchProductReply(
                 msgKey = incoming.msgKey,
                 targetPackage = incoming.packageName,
@@ -435,6 +438,8 @@ class AutoReplyEngine internal constructor(
                     includeCount = cardTemplate.showCategoryCount
                 )
             }
+            val preEchoText = decision.displayReplyText.ifBlank { caption }
+            if (preEchoText.isNotBlank()) incoming.onPreDispatchEcho?.invoke(preEchoText)
             finalOutcome = replyDispatcher.dispatchCategoryCardReply(
                 msgKey = incoming.msgKey,
                 targetPackage = incoming.packageName,
@@ -456,6 +461,7 @@ class AutoReplyEngine internal constructor(
         } else if ((ruleReplyType == ReplyRuleEntity.REPLY_TYPE_IMAGE ||
                 ruleReplyType == ReplyRuleEntity.REPLY_TYPE_BOTH) && ruleImageUri != null
         ) {
+            if (cleanRuleText.isNotBlank()) incoming.onPreDispatchEcho?.invoke(cleanRuleText)
             finalOutcome = replyDispatcher.dispatchRuleImageReply(
                 msgKey = incoming.msgKey,
                 targetPackage = incoming.packageName,
@@ -485,6 +491,7 @@ class AutoReplyEngine internal constructor(
                 contentSendInvoker = incoming.contentSendInvoker
             )
         } else if (cleanRuleText.isNotBlank()) {
+            incoming.onPreDispatchEcho?.invoke(cleanRuleText)
             finalOutcome = replyDispatcher.dispatchReply(
                 msgKey = incoming.msgKey,
                 targetPackage = incoming.packageName,
